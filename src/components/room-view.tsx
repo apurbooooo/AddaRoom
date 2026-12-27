@@ -1392,6 +1392,13 @@ export function RoomView({
       }
     });
 
+  const handleToggleNoiseCancellation = () => {
+    const on = isNoiseEnabled || isKrispRequested;
+    setNoiseEnabled(!on);
+    void setKrispEnabled(!on);
+    pushToast("info", on ? "Noise cancellation off." : "Noise cancellation on — friends hear only your voice.", "device-mic");
+  };
+
   const handleToggleNoise = () =>
     withPendingGuard("noise", async () => {
       if (!room) return;
@@ -2795,8 +2802,8 @@ export function RoomView({
           }
           setUnreadCount(0);
         }}
-        onToggleNoise={handleToggleNoise}
-        onToggleKrisp={() => { void toggleKrisp(); }}
+        onToggleNoise={handleToggleNoiseCancellation}
+        onToggleKrisp={handleToggleNoiseCancellation}
         onRetryKrisp={() => { void setKrispEnabled(true); }}
         onSelectMicrophone={handleSelectMicrophone}
         onToggleFullscreen={handleFullscreenAction}

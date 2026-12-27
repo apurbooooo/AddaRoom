@@ -18,7 +18,6 @@ import {
   VolumeX,
   ChevronUp,
   FlipHorizontal,
-  Ear,
   EarOff,
   Settings2,
   Maximize2,
@@ -35,7 +34,6 @@ import { shareQualityOption } from "@/lib/media-constraints";
 import { screenShareSupport } from "@/lib/mobile-support";
 import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
-import { noisePillAction } from "@/lib/krisp";
 import { ToggleSwitch } from "@/components/ui/switch";
 import { Bell, Mic as MicIcon } from "lucide-react";
 
@@ -245,13 +243,17 @@ export function RoomControlBar({
   const reactionsList = ["❤️", "😂", "👏", "😮", "👍", "🔥"];
   // Optimistic Krisp intent: pending/loading already read as ON.
   const krispOn = krispState === "on" || krispState === "pending" || krispState === "loading" || isKrispRequested;
+  const noiseCancellationOn = krispOn || isNoiseEnabled;
+  const noiseStatus = !noiseCancellationOn
+    ? "Off — background noise will be heard"
+    : krispState === "on" ? "AI noise cancellation on — fan, chatter & keyboard gone"
+    : krispState === "pending" ? "On — starts when you unmute"
+    : krispState === "loading" ? "Getting ready…"
+    : krispState === "failed" || krispState === "unsupported" ? "Browser noise cancellation on"
+    : "Noise cancellation on";
   // Bottom pill: while Krisp is requested (incl. failed) it switches
   // Krisp, never basic NR underneath a Krisp label/error.
-  const pillControlsKrisp = noisePillAction(krispState, isKrispRequested) === "krisp";
-  const handleNoisePillClick = () => {
-    if (pillControlsKrisp) onToggleKrisp?.();
-    else onToggleNoise();
-  };
+  const handleNoisePillClick = () => { onToggleKrisp?.(); };
 
   // Opening audio settings = likely Krisp intent: warm the model now so
   // flipping the toggle is instant (also on hover/focus of the buttons).
@@ -444,18 +446,17 @@ export function RoomControlBar({
                     </span>
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-white flex items-center gap-1.5">
-                        Krisp AI Cancellation
-                        <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-brand/10 text-brand border border-brand/20">LiveKit Cloud</span>
+                        Noise Cancellation
+                        <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-brand/10 text-brand border border-brand/20">AI</span>
                       </p>
-                      <p className="text-[10px] text-gray-400 truncate">Deep neural voice isolation</p>
+                      <p className="text-[10px] text-gray-400 truncate">Your voice only — everything else gone</p>
                     </div>
                   </div>
                   <ToggleSwitch
-                    checked={krispOn}
+                    checked={noiseCancellationOn}
                     onToggle={() => onToggleKrisp?.()}
-                    label="Krisp AI Cancellation"
-                    disabled={krispState === "unsupported" && !isKrispRequested}
-                    state={krispState === "loading" ? "loading" : krispState === "failed" ? "error" : "default"}
+                    label="Noise Cancellation"
+                    state={krispState === "loading" ? "loading" : "default"}
                     title={
                       krispState === "loading"
                         ? "Preparing Krisp AI — tap to cancel"
@@ -468,23 +469,23 @@ export function RoomControlBar({
                 <div className="mt-1.5 text-[11px]">
                   {krispState === "on" && (
                     <p className="text-emerald-400 font-medium flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5 shrink-0" /> Krisp AI on — background noise removed.
+                      <Check className="w-3.5 h-3.5 shrink-0" /> AI noise cancellation on — background noise removed.
                     </p>
                   )}
                   {krispState === "loading" && (
                     <p className="text-amber-300 font-medium flex items-center gap-1">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Preparing Krisp AI…
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Getting noise cancellation ready…
                     </p>
                   )}
                   {krispState === "unsupported" && (
                     <p className="text-gray-400 leading-tight">
-                      Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
+                      AI cancellation is not available here — browser noise cancellation is on instead.
                     </p>
                   )}
                   {krispState === "failed" && (
                     <>
                       <p className="text-rose-400 font-medium leading-tight">
-                        {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
+                        {"AI could not start — browser noise cancellation is on. Tap Retry for AI."}
                       </p>
                       <div className="mt-1.5 flex gap-2">
                         <button type="button" onClick={() => onRetryKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[30px]">
@@ -507,32 +508,12 @@ export function RoomControlBar({
                   )}
                   {krispState === "off" && (
                     <p className="text-gray-400 leading-tight">
-                      Stronger than browser suppression — chatter, fan &amp; keyboard gone. Preloaded, turns on instantly.
+                      Turn on and friends hear only your voice — fan, chatter &amp; keyboard gone.
                     </p>
                   )}
                 </div>
               </div>
 
-              {/* Browser noise suppression */}
-              <div className="px-2.5 py-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${isNoiseEnabled ? "bg-brand/15 border-brand/30 text-brand" : "bg-white/[0.04] border-white/10 text-gray-400"}`}>
-                    {isNoiseEnabled ? <Ear className="w-3.5 h-3.5" /> : <EarOff className="w-3.5 h-3.5" />}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
-                    <p className="text-[10px] text-gray-400 truncate">
-                      {isBrowserProcessingSupported ? "WebRTC echo cancellation & AGC" : "Not supported by this browser"}
-                    </p>
-                  </div>
-                </div>
-                <ToggleSwitch
-                  checked={isNoiseEnabled}
-                  onToggle={onToggleNoise}
-                  label="Browser Noise Suppression"
-                  disabled={!isBrowserProcessingSupported}
-                />
-              </div>
             </div>
 
             {/* Notification preferences: compact 2-column grid */}
@@ -650,53 +631,17 @@ export function RoomControlBar({
             onClick={handleNoisePillClick}
             onMouseEnter={() => onPreloadKrisp?.()}
             onFocus={() => onPreloadKrisp?.()}
-            aria-pressed={pillControlsKrisp ? krispOn : isNoiseEnabled}
+            aria-pressed={noiseCancellationOn}
             className={`flex items-center gap-1.5 px-2.5 py-3 rounded-2xl transition-colors min-w-[48px] min-h-[48px] flex-shrink-0 ${
-              pillControlsKrisp
-                ? krispState === "failed"
-                  ? "bg-rose-500/15 text-rose-300 border border-rose-500/40 hover:bg-rose-500/25"
-                  : "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
-                : isNoiseEnabled
-                ? "bg-brand/15 text-brand border border-brand/40 hover:bg-brand/25"
-                : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:text-gray-300 hover:bg-[#2a2a2a]"
+noiseCancellationOn
+                ? "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
+                : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:bg-[#2a2a2a]"
             }`}
-            title={
-              pillControlsKrisp
-                ? krispState === "failed"
-                  ? "Krisp AI couldn't start — tap to turn Krisp off"
-                  : krispState === "pending"
-                    ? "Krisp AI on — applies when you unmute. Tap to turn Krisp off"
-                    : "Krisp AI noise cancellation on — tap to turn Krisp off"
-                : isNoiseEnabled
-                ? "Basic browser noise reduction On — tap to turn off"
-                : "Noise reduction Off — tap to turn on"
-            }
-            aria-label={
-              pillControlsKrisp
-                ? krispState === "failed"
-                  ? "Krisp AI couldn't start, tap to turn Krisp off"
-                  : "Krisp AI noise cancellation on, tap to turn Krisp off"
-                : isNoiseEnabled
-                ? "Noise Reduction On"
-                : "Noise Reduction Off"
-            }
+            title={noiseCancellationOn ? "Noise cancellation on — tap to turn off" : "Noise cancellation off — tap to turn on"}
+            aria-label={noiseCancellationOn ? "Noise cancellation on" : "Noise cancellation off"}
           >
-            {pillControlsKrisp ? (
-              <Sparkles className={`w-5 h-5 ${krispState === "failed" ? "text-rose-300" : "text-brand"}`} />
-            ) : isNoiseEnabled ? (
-              <Ear className="w-5 h-5" />
-            ) : (
-              <EarOff className="w-5 h-5" />
-            )}
-            <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">
-              {pillControlsKrisp
-                ? krispState === "failed"
-                  ? "Krisp error"
-                  : "Krisp ON"
-                : isNoiseEnabled
-                  ? "NR On"
-                  : "NR Off"}
-            </span>
+            {noiseCancellationOn ? <Sparkles className="w-5 h-5 text-brand" /> : <EarOff className="w-5 h-5" />}
+            <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">{noiseCancellationOn ? "Quiet ✓" : "Quiet"}</span>
           </button>
 
           {/* Mic */}
@@ -988,32 +933,21 @@ export function RoomControlBar({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="font-semibold text-white text-xs">Krisp AI Noise Filter</p>
+                        <p className="font-semibold text-white text-xs">Noise Cancellation</p>
                         <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
-                          Cloud
+                          AI
                         </span>
                       </div>
                       <p className={`text-[11px] text-gray-300 ${krispState === "failed" || krispState === "unsupported" ? "leading-snug" : "truncate"}`}>
-                        {krispState === "on"
-                          ? "Background noise removed"
-                          : krispState === "pending"
-                          ? "On — applies when you unmute"
-                          : krispState === "loading"
-                          ? "Preparing Krisp AI…"
-                          : krispState === "unsupported"
-                          ? krispErrorMessage || "Unsupported on this browser — browser noise suppression stays on"
-                          : krispState === "failed"
-                          ? krispErrorMessage || "Couldn't start — Retry or turn off below"
-                          : "Voice isolation & deep noise removal"}
+                        {noiseStatus}
                       </p>
                     </div>
                   </div>
                   <ToggleSwitch
-                    checked={krispOn}
+                    checked={noiseCancellationOn}
                     onToggle={() => onToggleKrisp?.()}
-                    label="Krisp AI Noise Filter"
-                    disabled={krispState === "unsupported" && !isKrispRequested}
-                    state={krispState === "loading" ? "loading" : krispState === "failed" ? "error" : "default"}
+                    label="Noise Cancellation"
+                    state={krispState === "loading" ? "loading" : "default"}
                   />
                 </div>
                 {krispState === "failed" && (
@@ -1023,7 +957,7 @@ export function RoomControlBar({
                       onClick={() => onRetryKrisp?.()}
                       className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-brand text-black min-h-[38px]"
                     >
-                      Retry Krisp
+                      Retry AI
                     </button>
                     <button
                       type="button"
@@ -1035,24 +969,6 @@ export function RoomControlBar({
                   </div>
                 )}
 
-                {/* WebRTC Browser Noise Tile */}
-                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#1a1a1a] text-gray-300 flex items-center justify-center flex-shrink-0 border border-[#333]">
-                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-white text-xs">Browser Noise Suppression</p>
-                      <p className="text-[11px] text-gray-300 truncate">Standard WebRTC echo cancellation</p>
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={isNoiseEnabled}
-                    onToggle={onToggleNoise}
-                    label="Browser Noise Suppression"
-                    disabled={!isBrowserProcessingSupported}
-                  />
-                </div>
               </div>
 
               {/* Screen Share Section */}
