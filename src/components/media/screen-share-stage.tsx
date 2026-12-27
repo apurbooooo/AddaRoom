@@ -153,6 +153,7 @@ export function ScreenShareStage({
             screenAudioPub = participant.getTrackPublication(Track.Source.ScreenShareAudio);
             if (screenAudioPub?.track && audioRef.current && !isLocal) {
                 if (!screenAudioPub.track.attachedElements.includes(audioRef.current)) screenAudioPub.track.attach(audioRef.current);
+                audioRef.current.volume = 1;
                 audioRef.current.play().catch(() => {});
             }
         };

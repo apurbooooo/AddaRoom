@@ -40,7 +40,7 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { describeShareAudio, getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
+import { boostShareAudioSender, describeShareAudio, getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode, shareAudioQuality } from "@/lib/media-constraints";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -416,6 +416,7 @@ export function RoomView({
   const notifiedParticipantEvents = useRef<Set<string>>(new Set());
   const notifiedRemoteMicEvents = useRef<Set<string>>(new Set());
   const [screenAudioAvailable, setScreenAudioAvailable] = useState<boolean | null>(null);
+  const [shareAudioPoor, setShareAudioPoor] = useState(false);
   const [fullscreenFallbackNotice, setFullscreenFallbackNotice] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
@@ -1695,6 +1696,9 @@ export function RoomView({
           if (audioPublication?.track) {
             // Tell the encoder this is music/movie audio, not speech.
             try { audioPublication.track.mediaStreamTrack.contentHint = "music"; } catch {}
+            try { await audioPublication.track.mediaStreamTrack.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceIsolation: false } as MediaTrackConstraints); } catch {}
+            void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
+            setShareAudioPoor(shareAudioQuality(audioPublication.track.mediaStreamTrack.getSettings()) === "poor");
             pushToast("success", describeShareAudio(audioPublication.track.mediaStreamTrack.getSettings()), "screen-share-audio");
           }
           if (!audioPublication?.track) {
@@ -1717,6 +1721,7 @@ export function RoomView({
           await room.localParticipant.setScreenShareEnabled(false);
           setIsScreenSharing(false);
           setScreenAudioAvailable(null);
+          setShareAudioPoor(false);
         }
       } catch (err: any) {
         console.warn("Failed to toggle screen share:", err);
@@ -2646,6 +2651,16 @@ export function RoomView({
           {screenAudioAvailable === true && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-brand/30 bg-black/90 px-3 py-2 text-xs text-brand shadow-xl" role="status">
               Screen audio is being shared. Capture depends on the source and browser; tab audio usually requires “Share tab audio”.
+            </div>
+          )}
+
+          {shareAudioPoor && isScreenSharing && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/40 bg-black/95 px-3 py-2 text-xs text-amber-100 shadow-xl" role="alert">
+              <p>⚠️ Share sound is mono/low-quality (this browser captures voice-grade audio). For crystal-clear movie sound: Chrome/Edge tab share with “Share tab audio”, or the 🎬 Movie stream.</p>
+              <div className="mt-1.5 flex gap-2">
+                {isHost && <button onClick={() => setIsMovieStreamOpen(true)} className="rounded-lg bg-brand px-2.5 py-1 font-semibold text-black">Open 🎬 Movie stream</button>}
+                <button onClick={() => setShareAudioPoor(false)} className="rounded-lg bg-white/10 px-2.5 py-1">Dismiss</button>
+              </div>
             </div>
           )}
 

@@ -7,6 +7,7 @@ import {
   getScreenSharePublishOptions,
   loadShareQualityMode,
   saveShareQualityMode,
+  shareAudioQuality,
   shouldRenderLiveScreenVideo,
 } from "@/lib/media-constraints";
 
@@ -28,7 +29,7 @@ describe("screen share capture presets", () => {
   });
 
   it("leaves capture quality to the browser in Auto mode", () => {
-    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    expect(getScreenShareOptions("auto").audio).toBe(true);
   });
 
   it("Movie mode captures 1080p30 motion content with clean stereo audio", () => {
@@ -36,14 +37,7 @@ describe("screen share capture presets", () => {
     expect(options.resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
     expect(options.contentHint).toBe("motion");
     expect(options.systemAudio).toBe("include");
-    expect(options.audio).toMatchObject({
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      voiceIsolation: false,
-      channelCount: 2,
-      suppressLocalAudioPlayback: false,
-    });
+    expect(options.audio).toBe(true);
   });
 
   it("Movie mode publishes 6.5 Mbps with simulcast layers and stereo audio", () => {
@@ -114,5 +108,14 @@ describe("screen share capture presets", () => {
     expect(shouldRenderLiveScreenVideo(false, false)).toBe(true);
     expect(shouldRenderLiveScreenVideo(false, true)).toBe(true);
     expect(shouldRenderLiveScreenVideo(true, true)).toBe(true);
+  });
+});
+
+describe("shareAudioQuality", () => {
+  it("flags mono/low-rate as poor, stereo 48k as good", () => {
+    expect(shareAudioQuality({ channelCount: 1, sampleRate: 48000 })).toBe("poor");
+    expect(shareAudioQuality({ channelCount: 2, sampleRate: 16000 })).toBe("poor");
+    expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000 })).toBe("good");
+    expect(shareAudioQuality(null)).toBe("unknown");
   });
 });

@@ -79,17 +79,10 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
   // Clean capture for every mode: voice processing (echo cancel / noise
   // suppression / AGC) on movie audio causes robotic, pumping sound —
   // worst in Firefox. Stereo 48kHz ideal where the browser supports it.
-  const audio = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-    // Never voice-isolate share audio: it strips music/background sound,
-    // leaving call-like voice only.
-    voiceIsolation: false,
-    // Plain 2 (not {ideal}) so LiveKit's stereo detection sees it.
-    channelCount: 2,
-    suppressLocalAudioPlayback: false,
-  } as unknown as MediaTrackConstraints;
+  // Simplest possible: audio:true. A constraints object here made
+  // Chromium (Chrome/Brave) capture voice-grade/mono share audio.
+  // Processing is switched off via applyConstraints after capture.
+  const audio = true;
   const systemAudio = "include" as const;
 
   switch (mode) {
@@ -218,7 +211,7 @@ export function getScreenSharePublishOptions(
         simulcast: true,
         screenShareSimulcastLayers: [new VideoPreset(640, 360, 600_000, 30)],
         degradationPreference: "maintain-resolution",
-        audioPreset: { maxBitrate: 160_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -228,7 +221,7 @@ export function getScreenSharePublishOptions(
         screenShareEncoding: { maxBitrate: 800_000, maxFramerate: 20, priority: "medium" },
         simulcast: false,
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 128_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -258,4 +251,31 @@ export function describeShareAudio(settings: { channelCount?: number; sampleRate
   const channels = settings.channelCount === 2 ? "stereo" : settings.channelCount === 1 ? "mono" : "audio";
   const rate = settings.sampleRate ? ` ${Math.round(settings.sampleRate / 1000)}kHz` : "";
   return `Share sound: ${channels}${rate} ✓`;
+}
+
+/** Discord-grade share audio needs a stereo 48kHz capture; mono or
+ *  low-rate captures (typical Firefox) can never sound clear. */
+export function shareAudioQuality(settings: { channelCount?: number; sampleRate?: number } | null | undefined): "good" | "poor" | "unknown" {
+  if (!settings || (settings.channelCount == null && settings.sampleRate == null)) return "unknown";
+  if (settings.channelCount === 1) return "poor";
+  if (settings.sampleRate != null && settings.sampleRate < 44100) return "poor";
+  return settings.channelCount === 2 ? "good" : "unknown";
+}
+
+/** Belt-and-braces: pin the share-audio sender to 256kbps high priority
+ *  even if SDK publish options were overridden by defaults. */
+export async function boostShareAudioSender(sender: RTCRtpSender | undefined | null): Promise<boolean> {
+  if (!sender?.getParameters || !sender.setParameters) return false;
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings?.length) params.encodings = [{}];
+    for (const enc of params.encodings) {
+      enc.maxBitrate = 256_000;
+      enc.priority = "high";
+      (enc as { networkPriority?: string }).networkPriority = "high";
+    }
+    (params as { degradationPreference?: string }).degradationPreference = "maintain-framerate";
+    await sender.setParameters(params);
+    return true;
+  } catch { return false; }
 }
