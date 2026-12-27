@@ -105,11 +105,9 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         const detector = getBarcodeDetector();
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        let jsQR: typeof import("jsqr").default | null = null;
-        if (!detector) {
-          // iOS Safari has no BarcodeDetector; jsQR decodes canvas frames.
-          jsQR = (await import("jsqr")).default;
-        }
+        // Always load jsQR: some browsers expose BarcodeDetector but fail
+        // to decode dense QR codes, so jsQR runs as a parallel fallback.
+        const jsQR = (await import("jsqr")).default;
         let lastScanAt = 0;
 
         const loop = (now: number) => {
@@ -135,6 +133,12 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
             out,
             out,
           );
+          const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
+          if (result?.data) {
+            handlePayload(result.data);
+            return;
+          }
           if (detector) {
             detector
               .detect(canvas)
@@ -143,10 +147,6 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
                 if (value) handlePayload(value);
               })
               .catch(() => {});
-          } else if (jsQR) {
-            const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
-            if (result?.data) handlePayload(result.data);
           }
         };
         rafRef.current = requestAnimationFrame(loop);
