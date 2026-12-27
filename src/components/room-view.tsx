@@ -71,6 +71,8 @@ import {
   Link2,
   Wifi,
   Settings2,
+  MoreHorizontal,
+  UserPlus,
   CheckCircle2,
 } from "lucide-react";
 
@@ -421,6 +423,7 @@ export function RoomView({
   const [mobileDrawer, setMobileDrawer] = useState<"participants" | "queue" | "chat" | null>(null);
   const [isNetworkPanelOpen, setIsNetworkPanelOpen] = useState(false);
   const [isDevicePanelOpen, setIsDevicePanelOpen] = useState(false);
+  const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
   const [pendingKick, setPendingKick] = useState<PublicParticipant | null>(null);
   const [overlayConfig, setOverlayConfig] = useState<OverlayChatConfig>(loadOverlayConfig);
@@ -2169,11 +2172,12 @@ export function RoomView({
       {/* Top Header Bar */}
       <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <BrandLogo size="sm" />
+          <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly /></span>
+          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" /></span>
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className="font-bold text-xs sm:text-sm text-white truncate max-w-[100px] xs:max-w-[130px] sm:max-w-xs"
+              className="font-bold text-[13px] sm:text-sm text-white truncate max-w-[104px] min-[400px]:max-w-[150px] sm:max-w-xs"
               aria-label={roomTitle ? `Room title: ${roomTitle}` : "Loading room title"}
             >
               {roomTitle ?? <span className="text-gray-500 animate-pulse">Loading room…</span>}
@@ -2197,7 +2201,7 @@ export function RoomView({
               </span>
             )}
             <div
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#111111] border border-[#2a2a2a] text-[10px] sm:text-[11px] text-gray-400 font-medium flex-shrink-0"
+              className="hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#111111] border border-[#2a2a2a] text-[10px] sm:text-[11px] text-gray-400 font-medium flex-shrink-0"
               aria-label={`${rosterParticipants.length} participants in room`}
               title={
                 serverParticipantCount !== null
@@ -2213,26 +2217,34 @@ export function RoomView({
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
           {isReconnecting && (
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] sm:text-[11px] font-semibold animate-pulse">
+            <div className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] sm:text-[11px] font-semibold animate-pulse">
               <RefreshCw className="w-3 h-3 animate-spin" />
               <span className="hidden sm:inline">Reconnecting...</span>
             </div>
           )}
           <button
             onClick={() => setMobileDrawer("participants")}
-            className="lg:hidden min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
-            aria-label="Open participants"
+            className="lg:hidden relative min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            aria-label={`Open participants, ${rosterParticipants.length} in room`}
             title="Participants"
           >
             <Users className="w-4 h-4" />
+            <span className="sm:hidden absolute -top-1 -right-1 min-w-4 h-4 px-0.5 rounded-full bg-brand text-black text-[9px] font-bold grid place-items-center">
+              {rosterParticipants.length}
+            </span>
           </button>
           <button
             onClick={() => setMobileDrawer("queue")}
-            className="lg:hidden min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
-            aria-label="Open media queue"
+            className="lg:hidden relative min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            aria-label={`Open media queue, ${mediaQueue.queue.length} items`}
             title="Media queue"
           >
             <ListVideo className="w-4 h-4" />
+            {mediaQueue.queue.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 h-4 px-0.5 rounded-full bg-violet-500 text-white text-[9px] font-bold grid place-items-center">
+                {mediaQueue.queue.length}
+              </span>
+            )}
           </button>
           {isHost && (
             <button
@@ -2246,7 +2258,7 @@ export function RoomView({
           )}
           <button
             onClick={() => void handleCopyInviteLink()}
-            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            className="hidden sm:grid min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 place-items-center hover:bg-[#1a1a1a] transition-colors"
             aria-label="Copy invite link"
             title="Copy invite link"
           >
@@ -2257,7 +2269,7 @@ export function RoomView({
               setIsNetworkPanelOpen((open) => !open);
               setIsDevicePanelOpen(false);
             }}
-            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            className="hidden sm:grid min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 place-items-center hover:bg-[#1a1a1a] transition-colors"
             aria-label="Show network stats"
             aria-expanded={isNetworkPanelOpen}
             title="Network stats"
@@ -2270,19 +2282,70 @@ export function RoomView({
               setIsNetworkPanelOpen(false);
               void deviceList.refreshDevices();
             }}
-            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            className="hidden sm:grid min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 place-items-center hover:bg-[#1a1a1a] transition-colors"
             aria-label="Choose camera, microphone and speaker"
             aria-expanded={isDevicePanelOpen}
             title="Devices"
           >
             <Settings2 className="w-4 h-4" />
           </button>
+          <div className="relative sm:hidden">
+            <button
+              onClick={() => setIsHeaderMenuOpen((open) => !open)}
+              className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+              aria-label="More room options"
+              aria-haspopup="menu"
+              aria-expanded={isHeaderMenuOpen}
+              title="More options"
+            >
+              <MoreHorizontal className="w-5 h-5" />
+            </button>
+            {isHeaderMenuOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  className="fixed inset-0 z-40 cursor-default"
+                  onClick={() => setIsHeaderMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  aria-label="Room options"
+                  className="popover-in absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl border border-[#2a2a2a] bg-[#111111] p-1.5 shadow-2xl"
+                >
+                  <button
+                    role="menuitem"
+                    onClick={() => { setIsHeaderMenuOpen(false); void handleCopyInviteLink(); }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 min-h-11 text-left text-sm text-gray-200 hover:bg-[#1c1c1c] transition-colors"
+                  >
+                    <Link2 className="w-4 h-4 text-brand" /> Copy invite link
+                  </button>
+                  <button
+                    role="menuitem"
+                    onClick={() => { setIsHeaderMenuOpen(false); setIsNetworkPanelOpen((open) => !open); setIsDevicePanelOpen(false); }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 min-h-11 text-left text-sm text-gray-200 hover:bg-[#1c1c1c] transition-colors"
+                  >
+                    <Wifi className="w-4 h-4 text-brand" /> Network stats
+                  </button>
+                  <button
+                    role="menuitem"
+                    onClick={() => { setIsHeaderMenuOpen(false); setIsDevicePanelOpen((open) => !open); setIsNetworkPanelOpen(false); void deviceList.refreshDevices(); }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 min-h-11 text-left text-sm text-gray-200 hover:bg-[#1c1c1c] transition-colors"
+                  >
+                    <Settings2 className="w-4 h-4 text-brand" /> Camera, mic &amp; speaker
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
           <button
             onClick={() => setIsInviteOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-brand/10 hover:bg-brand/20 border border-brand/30 text-brand text-xs font-semibold transition-colors min-h-[38px]"
+            className="flex items-center justify-center gap-1.5 w-10 sm:w-auto px-0 sm:px-3 py-1.5 rounded-xl bg-brand/10 hover:bg-brand/20 border border-brand/30 text-brand text-xs font-semibold transition-colors min-h-10"
             aria-label="Open invite options"
+            title="Invite"
           >
-            <span>Invite</span>
+            <UserPlus className="w-4 h-4 sm:hidden" />
+            <span className="hidden sm:inline">Invite</span>
           </button>
         </div>
       </header>
