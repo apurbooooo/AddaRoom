@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Lock, LogIn, Loader2, AlertCircle, KeyRound } from "lucide-react";
 import type { RoomCapacity, RoomStatus } from "@/types";
@@ -9,7 +9,7 @@ import { PreJoinPreview } from "@/components/pre-join-preview";
 import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
-import { fetchWithTimeout, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
+import { fetchWithRetry, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 // Minimal public room shape from GET /api/rooms/[code]; roomCode/hostName
 // are optional so the card works whether or not the API includes them.
@@ -25,9 +25,11 @@ interface JoinRoomInfo {
 
 interface JoinRoomCardProps {
   room: JoinRoomInfo;
+  /** Arrived via QR scan / code entry: join immediately with saved profile. */
+  autoJoin?: boolean;
 }
 
-export function JoinRoomCard({ room }: JoinRoomCardProps) {
+export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
   const router = useRouter();
   const [displayName, setDisplayName] = useState(() => getSavedDisplayName());
   const [avatar, setAvatar] = useState<string>(() => getSavedAvatarId() || DEFAULT_AVATAR_ID);
@@ -36,6 +38,8 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ displayName?: string; password?: string }>({});
   const [showPreview, setShowPreview] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [autoJoinCancelled, setAutoJoinCancelled] = useState(false);
   const submittingRef = useRef(false);
   const roomCode =
     room.roomCode ??
@@ -75,15 +79,19 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
     setError(null);
 
     try {
-      const res = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(roomCode)}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          displayName: displayName.trim(),
-          avatar,
-          ...(room.hasPassword ? { password } : {}),
-        }),
-      });
+      const res = await fetchWithRetry(
+        `/api/rooms/${encodeURIComponent(roomCode)}/join`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            avatar,
+            ...(room.hasPassword ? { password } : {}),
+          }),
+        },
+        { onRetry: () => setRetrying(true) },
+      );
 
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.session) {
@@ -108,9 +116,44 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
     } catch (err: any) {
       setError(isFetchTimeoutError(err) ? REQUEST_TIMEOUT_MESSAGE : err?.message || "Failed to join room. Please try again.");
       setLoading(false);
+      setRetrying(false);
+      setAutoJoinCancelled(true);
       submittingRef.current = false;
     }
   };
+
+  // Fast entry (QR scan / code): saved profile + no password -> join now,
+  // mic/camera off (same defaults as pre-join preview).
+  const canAutoJoin =
+    autoJoin && !autoJoinCancelled && !room.hasPassword && !isFull && !isLocked && !isEnded &&
+    displayName.trim().length > 0;
+  useEffect(() => {
+    if (!canAutoJoin) return;
+    const timer = window.setTimeout(() => void completeJoin(false, false), 500);
+    return () => window.clearTimeout(timer);
+    // completeJoin is stable enough for this one-shot; submittingRef guards dupes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canAutoJoin]);
+
+  if (canAutoJoin || (autoJoin && loading && !autoJoinCancelled)) {
+    return (
+      <div className="w-full max-w-md rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white text-center" role="status">
+        <div className="flex justify-center mb-3">
+          <AvatarPortrait avatarId={avatar} size={56} className="border border-[#2a2a2a]" />
+        </div>
+        <Loader2 className="w-6 h-6 text-brand animate-spin mx-auto mb-3" />
+        <p className="text-sm text-gray-200">
+          {retrying ? "Connecting… retrying" : <>Joining <strong>{room.title}</strong> as {displayName.trim()}…</>}
+        </p>
+        <button
+          onClick={() => setAutoJoinCancelled(true)}
+          className="mt-4 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+        >
+          Change name / avatar
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-md rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white">
@@ -240,7 +283,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
             className="w-full py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-            {loading ? "Joining Adda..." : "Join Hangout"}
+            {loading ? (retrying ? "Connecting… retrying" : "Joining Adda...") : "Join Hangout"}
           </button>
         </form>
       )}

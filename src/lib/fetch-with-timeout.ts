@@ -51,3 +51,46 @@ export function pollDelayMs(consecutiveFailures: number, baseMs = 4_000): number
   if (consecutiveFailures <= 0) return baseMs;
   return Math.min(baseMs * 2 ** consecutiveFailures, 30_000);
 }
+
+export interface FetchRetryOptions {
+  /** Total attempts including the first (default 3). */
+  attempts?: number;
+  /** Backoff before each retry (default 600ms, then 1500ms). */
+  delaysMs?: number[];
+  timeoutMs?: number;
+  /** Called before each retry with the upcoming attempt number (2..n). */
+  onRetry?: (attempt: number) => void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const RETRYABLE_STATUS = new Set([503, 504]);
+
+/**
+ * fetchWithTimeout + automatic retry for transient server slowness
+ * (503 DATABASE_TIMEOUT / 504 / client timeout / network failure).
+ * Non-retryable responses (4xx etc.) return immediately.
+ */
+export async function fetchWithRetry(
+  input: string,
+  init: RequestInit = {},
+  options: FetchRetryOptions = {},
+): Promise<Response> {
+  const attempts = Math.max(1, options.attempts ?? 3);
+  const delays = options.delaysMs ?? [600, 1_500];
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetchWithTimeout(input, init, options.timeoutMs);
+      if (!RETRYABLE_STATUS.has(res.status) || attempt === attempts) return res;
+      await res.body?.cancel().catch(() => {});
+    } catch (error) {
+      lastError = error;
+      const retryable = isFetchTimeoutError(error) || error instanceof TypeError;
+      if (!retryable || attempt === attempts) throw error;
+    }
+    options.onRetry?.(attempt + 1);
+    await sleep(delays[Math.min(attempt - 1, delays.length - 1)] ?? 1_500);
+  }
+  throw lastError ?? new Error("Request failed");
+}

@@ -48,6 +48,12 @@ export default function JoinRoomPage({
   const [existingSession, setExistingSession] = useState<ClientSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [fastEntry] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      /[?&](scan|fast)=1(?:&|$)/.test(window.location.search),
+  );
+  const [autoResumeCancelled, setAutoResumeCancelled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +104,17 @@ export default function JoinRoomPage({
     };
   }, [code]);
 
+  // QR scan / code entry with a saved session: go straight back in,
+  // with a brief cancellable splash instead of the choice dialog.
+  useEffect(() => {
+    if (!fastEntry || !existingSession || autoResumeCancelled || loading || error) return;
+    const timer = window.setTimeout(
+      () => router.push(`/room/${encodeURIComponent(code)}`),
+      700,
+    );
+    return () => window.clearTimeout(timer);
+  }, [fastEntry, existingSession, autoResumeCancelled, loading, error, code, router]);
+
   const joinAsNewPerson = () => {
     clearRoomSession(code);
     setExistingSession(null);
@@ -127,6 +144,19 @@ export default function JoinRoomPage({
               className="px-5 py-2.5 rounded-xl bg-brand hover:bg-cyan-300 text-black font-semibold text-xs"
             >
               Return Home
+            </button>
+          </div>
+        ) : existingSession && fastEntry && !autoResumeCancelled ? (
+          <div className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl" role="status">
+            <Loader2 className="w-7 h-7 text-brand animate-spin mx-auto mb-3" />
+            <p className="text-sm text-gray-200">
+              Joining {room ? <strong>{room.title}</strong> : "room"} as {existingSession.displayName}…
+            </p>
+            <button
+              onClick={() => setAutoResumeCancelled(true)}
+              className="mt-4 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+            >
+              Cancel
             </button>
           </div>
         ) : existingSession ? (
@@ -167,7 +197,7 @@ export default function JoinRoomPage({
             </div>
           </div>
         ) : room ? (
-          <JoinRoomCard room={room} />
+          <JoinRoomCard room={room} autoJoin={fastEntry} />
         ) : null}
       </main>
     </AnimatedBackground>

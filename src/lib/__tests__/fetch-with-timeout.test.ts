@@ -46,3 +46,39 @@ describe("pollDelayMs", () => {
     expect(pollDelayMs(10)).toBe(30_000);
   });
 });
+
+import { fetchWithRetry } from "@/lib/fetch-with-timeout";
+
+describe("fetchWithRetry", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const noSleep = async () => {};
+
+  it("retries 503s and returns the eventual success", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 504 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onRetry = vi.fn();
+    const res = await fetchWithRetry("/api/rooms/x/join", { method: "POST" }, { sleep: noSleep, onRetry });
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry non-retryable statuses", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await fetchWithRetry("/api/rooms/x/join", {}, { sleep: noSleep });
+    expect(res.status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries network errors, then rethrows after attempts run out", async () => {
+    const fetchMock = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchWithRetry("/api/rooms", {}, { sleep: noSleep })).rejects.toBeInstanceOf(TypeError);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});

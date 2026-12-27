@@ -10,7 +10,7 @@ import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
-import { fetchWithTimeout, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
+import { fetchWithRetry, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 interface CreateRoomModalProps {
   isOpen: boolean;
@@ -27,6 +27,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ title?: string; hostName?: string }>({});
   const [showPreview, setShowPreview] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const submittingRef = useRef(false);
   const modal = useModalDialog(isOpen && !showPreview, onClose);
 
@@ -55,16 +56,20 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
     setShowPreview(false);
     setLoading(true);
     try {
-      const res = await fetchWithTimeout("/api/rooms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          hostName: hostName.trim(),
-          capacity,
-          avatar,
-        }),
-      });
+      const res = await fetchWithRetry(
+        "/api/rooms",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title.trim(),
+            hostName: hostName.trim(),
+            capacity,
+            avatar,
+          }),
+        },
+        { onRetry: () => setRetrying(true) },
+      );
 
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.session || !data?.room?.roomCode) {
@@ -81,6 +86,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
     } catch (err: any) {
       setError(isFetchTimeoutError(err) ? REQUEST_TIMEOUT_MESSAGE : err?.message || "Failed to create room. Please try again.");
       setLoading(false);
+      setRetrying(false);
       submittingRef.current = false;
     }
   };
@@ -216,7 +222,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
             className="w-full mt-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {loading ? "Creating Adda..." : "Enter Your Room"}
+            {loading ? (retrying ? "Connecting… retrying" : "Creating Adda...") : "Enter Your Room"}
           </button>
         </form>
       </div>
