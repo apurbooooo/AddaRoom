@@ -6,7 +6,10 @@ import { Track } from "livekit-client";
 import type { KrispNoiseFilterProcessor } from "@livekit/krisp-noise-filter";
 import { isIOSDevice, isSafariBrowser } from "@/lib/mobile-support";
 import {
+  createSerialQueue,
+  isKrispAlreadyInitializedError,
   isUsableKrispMicTrack,
+  krispAttachDecision,
   krispErrorDetail,
   krispProcessorOptions,
   krispToggleAction,
@@ -25,6 +28,12 @@ export type { KrispState };
 // across toggles, mic-track changes, and room rejoins.
 let krispModulePromise: Promise<typeof import("@livekit/krisp-noise-filter")> | null = null;
 let cachedProcessor: KrispNoiseFilterProcessor | null = null;
+let cachedProcessorPromise: Promise<KrispNoiseFilterProcessor> | null = null;
+// Instances that already went through init() once. The SDK throws
+// SDK_ALREADY_INITIALIZED on a second init and destroy() is terminal,
+// so an initialized instance may only ever be re-enabled on the track
+// it is still attached to — anything else needs a fresh instance.
+const initializedProcessors = new WeakSet<KrispNoiseFilterProcessor>();
 
 function loadKrispModule() {
   if (!krispModulePromise) {
@@ -36,25 +45,36 @@ function loadKrispModule() {
   return krispModulePromise;
 }
 
-async function loadKrispProcessor(): Promise<KrispNoiseFilterProcessor> {
-  if (cachedProcessor) return cachedProcessor;
-  const { KrispNoiseFilter, isKrispNoiseFilterSupported } = await loadKrispModule();
-  if (typeof isKrispNoiseFilterSupported === "function" && !isKrispNoiseFilterSupported()) {
-    throw new Error("KRISP_UNSUPPORTED");
+function loadKrispProcessor(): Promise<KrispNoiseFilterProcessor> {
+  if (cachedProcessor) return Promise.resolve(cachedProcessor);
+  // Single-flight: concurrent preload/enable/unmute share one
+  // construction instead of racing to build two processors.
+  if (!cachedProcessorPromise) {
+    cachedProcessorPromise = (async () => {
+      const { KrispNoiseFilter, isKrispNoiseFilterSupported } = await loadKrispModule();
+      if (typeof isKrispNoiseFilterSupported === "function" && !isKrispNoiseFilterSupported()) {
+        throw new Error("KRISP_UNSUPPORTED");
+      }
+      cachedProcessor = KrispNoiseFilter(
+        krispProcessorOptions(
+          typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined,
+          { isIOS: isIOSDevice(), isSafari: isSafariBrowser() },
+        ),
+      );
+      return cachedProcessor;
+    })().catch((err) => {
+      cachedProcessorPromise = null; // allow retry after a failed load
+      throw err;
+    });
   }
-  cachedProcessor = KrispNoiseFilter(
-    krispProcessorOptions(
-      typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined,
-      { isIOS: isIOSDevice(), isSafari: isSafariBrowser() },
-    ),
-  );
-  return cachedProcessor;
+  return cachedProcessorPromise;
 }
 
 /** Drop a failed/poisoned processor so Retry constructs a fresh one. */
 async function destroyCachedKrispProcessor(): Promise<void> {
   const proc = cachedProcessor;
   cachedProcessor = null;
+  cachedProcessorPromise = null;
   if (proc) {
     try { await proc.destroy(); } catch { /* already broken */ }
   }
@@ -211,6 +231,12 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
   // Bumped on every enable/disable so a slow load can be cancelled by
   // toggling off while "loading" instead of the button being dead.
   const krispGenerationRef = useRef(0);
+  // All Krisp lifecycle operations (enable/disable/reapply/cleanup)
+  // run one at a time. Without this, an unmute-reapply racing a
+  // toggle-enable both call track.setProcessor() on the same instance
+  // (LiveKit assigns getProcessor() only after init completes) and
+  // the second init throws SDK_ALREADY_INITIALIZED.
+  const krispQueueRef = useRef(createSerialQueue());
   const isNoiseEnabledRef = useRef(isNoiseEnabled);
   useEffect(() => { isNoiseEnabledRef.current = isNoiseEnabled; }, [isNoiseEnabled]);
 
@@ -316,9 +342,8 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     } catch { /* constraint unsupported — Krisp alone still works */ }
   }, []);
 
-  const setKrispEnabled = useCallback(
-    async (enabled: boolean, overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
-      const generation = ++krispGenerationRef.current;
+  const setKrispEnabledInternal = useCallback(
+    async (enabled: boolean, overrideTrack: LocalAudioTrack | null | undefined, generation: number): Promise<boolean> => {
       if (!enabled) {
         setKrispRequested(false);
         if (processorRef.current) {
@@ -366,14 +391,47 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
       setKrispState("loading");
 
+      let processor: KrispNoiseFilterProcessor | null = null;
       try {
         await resumeAudioContext();
-        const processor = await loadKrispProcessor();
-        processorRef.current = processor;
+        processor = await loadKrispProcessor();
         if (generation !== krispGenerationRef.current) return false; // cancelled while loading
 
+        // A processor instance initializes exactly once in its life.
+        // Still attached to this track → just re-enable. Initialized
+        // but attached elsewhere / destroyed by LiveKit on unpublish
+        // or disconnect → discard and construct a fresh instance
+        // instead of re-initializing (SDK_ALREADY_INITIALIZED).
+        if (krispAttachDecision({
+          attachedToTarget: targetTrack.getProcessor() === processor,
+          processorInitialized: initializedProcessors.has(processor),
+        }) === "fresh-processor") {
+          await destroyCachedKrispProcessor();
+          processor = await loadKrispProcessor();
+          if (generation !== krispGenerationRef.current) return false;
+        }
+        processorRef.current = processor;
+
         if (targetTrack.getProcessor() !== processor) {
-          await targetTrack.setProcessor(processor);
+          try {
+            await targetTrack.setProcessor(processor);
+            initializedProcessors.add(processor);
+          } catch (attachErr) {
+            if (!isKrispAlreadyInitializedError(attachErr)) throw attachErr;
+            // Already initialized means it is running — success, not
+            // failure, as long as it is attached to this track (or
+            // produced a processed track). Otherwise it is a stale
+            // instance: replace it once, automatically, so Retry can
+            // never loop into the same error.
+            initializedProcessors.add(processor);
+            if (targetTrack.getProcessor() !== processor && !processor.processedTrack) {
+              await destroyCachedKrispProcessor();
+              processor = await loadKrispProcessor();
+              processorRef.current = processor;
+              await targetTrack.setProcessor(processor);
+              initializedProcessors.add(processor);
+            }
+          }
         }
         await processor.setEnabled(true);
         if (generation !== krispGenerationRef.current) {
@@ -405,12 +463,17 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         // processor so Retry constructs a fresh one instead of
         // re-attaching the same broken instance.
         try {
-          if (targetTrack.getProcessor()) {
+          if (processor && targetTrack.getProcessor() === processor) {
             await targetTrack.stopProcessor();
           }
         } catch {}
         processorRef.current = null;
-        await destroyCachedKrispProcessor();
+        // Destroy only the instance that failed (if it is the cached
+        // one) so Retry constructs fresh; never tear down a different
+        // working processor.
+        if (processor && cachedProcessor === processor) {
+          await destroyCachedKrispProcessor();
+        }
         if (err?.message === "KRISP_UNSUPPORTED") {
           // Genuinely unsupported (e.g. older iOS Safari): say so
           // honestly and clear the saved preference so it doesn't
@@ -434,6 +497,16 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     [getLocalMicrophoneTrack, getRawMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression]
   );
 
+  const setKrispEnabled = useCallback(
+    (enabled: boolean, overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
+      const generation = ++krispGenerationRef.current;
+      return krispQueueRef.current.run(() =>
+        setKrispEnabledInternal(enabled, overrideTrack, generation),
+      );
+    },
+    [setKrispEnabledInternal],
+  );
+
   const toggleKrisp = useCallback(
     async (overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
       // Every requested state turns OFF — on/pending/loading (loading
@@ -448,60 +521,83 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
   );
 
   const reapplyKrispIfNeeded = useCallback(
-    async (track?: LocalAudioTrack | null): Promise<void> => {
-      if (!krispRequestedRef.current) return;
-      const targetTrack = resolveKrispEnableTarget(track, getLocalMicrophoneTrack());
-      if (!targetTrack) {
-        setKrispState("pending");
-        preloadKrisp();
-        return;
-      }
-
-      const currentProcessor = targetTrack.getProcessor();
-      if (currentProcessor && processorRef.current && currentProcessor === processorRef.current) {
-        if (!processorRef.current.isEnabled()) {
-          await processorRef.current.setEnabled(true);
+    (track?: LocalAudioTrack | null): Promise<void> => {
+      if (!krispRequestedRef.current) return Promise.resolve();
+      // Captured, not bumped: if the user toggles off after this
+      // reapply was queued, the generation moves and the enable
+      // aborts instead of turning Krisp back on.
+      const generation = krispGenerationRef.current;
+      return krispQueueRef.current.run(async () => {
+        if (!krispRequestedRef.current) return;
+        const targetTrack = resolveKrispEnableTarget(track, getLocalMicrophoneTrack());
+        if (!targetTrack) {
+          setKrispState("pending");
+          preloadKrisp();
+          return;
         }
-        if (!processorRef.current.isEnabled()) {
-          throw new Error("Krisp processor did not enable after reconnect.");
-        }
-        await applyMicNoiseSuppression(targetTrack, true);
-        setKrispState("on");
-        return;
-      }
 
-      await setKrispEnabled(true, targetTrack);
+        const currentProcessor = targetTrack.getProcessor();
+        if (currentProcessor && processorRef.current && currentProcessor === processorRef.current) {
+          if (!processorRef.current.isEnabled()) {
+            await processorRef.current.setEnabled(true);
+          }
+          if (processorRef.current.isEnabled()) {
+            await applyMicNoiseSuppression(targetTrack, true);
+            setKrispState("on");
+            return;
+          }
+          // Attached but refuses to enable (e.g. LiveKit destroyed it
+          // on unpublish/disconnect — destroy is terminal). Fall
+          // through: the enable path discards it for a fresh instance.
+        }
+
+        await setKrispEnabledInternal(true, targetTrack, generation);
+      });
     },
-    [getLocalMicrophoneTrack, setKrispEnabled, preloadKrisp, applyMicNoiseSuppression]
+    [getLocalMicrophoneTrack, setKrispEnabledInternal, preloadKrisp, applyMicNoiseSuppression]
   );
 
-  const cleanupKrisp = useCallback(async (): Promise<void> => {
+  const cleanupKrisp = useCallback((): Promise<void> => {
     // Session cleanup only: the saved preference survives for the next join.
     krispGenerationRef.current++;
-    const proc = processorRef.current;
-    processorRef.current = null;
-    if (cachedProcessor === proc) cachedProcessor = null;
+    return krispQueueRef.current.run(async () => {
+      const proc = processorRef.current;
+      processorRef.current = null;
 
-    if (proc) {
-      try {
-        await proc.destroy();
-      } catch (err) {
-        console.warn("[useNoiseFilter] Error destroying Krisp processor:", err);
-      }
-    }
-
-    const track = getRawMicrophoneTrack();
-    if (track) {
-      try {
-        if (track.getProcessor()) {
-          await track.stopProcessor();
+      const track = getRawMicrophoneTrack();
+      const attached = track?.getProcessor();
+      if (track && attached) {
+        // stopProcessor destroys the attached processor; that instance
+        // must never be reused (destroy is terminal in the SDK).
+        try { await track.stopProcessor(); } catch {}
+        if (cachedProcessor === attached) {
+          cachedProcessor = null;
+          cachedProcessorPromise = null;
         }
-      } catch {}
-    }
+      }
+      if (proc && cachedProcessor === proc) {
+        cachedProcessor = null;
+        cachedProcessorPromise = null;
+      }
+      if (proc) {
+        try {
+          await proc.destroy();
+        } catch (err) {
+          console.warn("[useNoiseFilter] Error destroying Krisp processor:", err);
+        }
+      }
+      // A cached instance that was initialized in this session is
+      // spent (attached to the leaving room's track or destroyed by
+      // LiveKit); drop it so rejoin constructs fresh. A merely
+      // preloaded, never-initialized instance stays for instant rejoin.
+      if (cachedProcessor && initializedProcessors.has(cachedProcessor)) {
+        await destroyCachedKrispProcessor();
+      }
 
-    setKrispState(krispRequestedRef.current ? "pending" : "off");
-    setKrispErrorMessage(null);
-    setKrispPreloadFailed(false);
+      setKrispState(krispRequestedRef.current ? "pending" : "off");
+      setKrispErrorMessage(null);
+      setKrispPreloadFailed(false);
+    });
   }, [getRawMicrophoneTrack]);
 
   // No destroy on unmount: the cached processor/module make rejoining a

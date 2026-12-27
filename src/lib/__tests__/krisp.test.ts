@@ -11,6 +11,9 @@ import {
   saveKrispPreference,
   shouldIdlePreloadKrisp,
   krispErrorDetail,
+  krispAttachDecision,
+  isKrispAlreadyInitializedError,
+  createSerialQueue,
 } from "@/lib/krisp";
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -172,5 +175,76 @@ describe("iOS Krisp path (defer construction to a gesture)", () => {
     expect(krispErrorDetail(new Error("boom"))).toBe("boom");
     expect(krispErrorDetail(null)).toBe("unknown error");
     expect(krispErrorDetail(new Error("x".repeat(300))).length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe("Krisp processor lifecycle (init exactly once, destroy is terminal)", () => {
+  it("re-enables in place when still attached to the target track (toggle/mute cycles)", () => {
+    expect(krispAttachDecision({ attachedToTarget: true, processorInitialized: true }))
+      .toBe("enable-existing");
+    expect(krispAttachDecision({ attachedToTarget: true, processorInitialized: false }))
+      .toBe("enable-existing");
+  });
+  it("attaches a never-initialized processor (first enable after preload)", () => {
+    expect(krispAttachDecision({ attachedToTarget: false, processorInitialized: false }))
+      .toBe("attach");
+  });
+  it("demands a fresh processor when initialized but not attached (device switch/rejoin/partial init)", () => {
+    // Re-initializing this instance would throw SDK_ALREADY_INITIALIZED,
+    // and if LiveKit destroyed it on unpublish it can never re-enable.
+    expect(krispAttachDecision({ attachedToTarget: false, processorInitialized: true }))
+      .toBe("fresh-processor");
+  });
+  it("classifies SDK_ALREADY_INITIALIZED as already-running, not a failure", () => {
+    expect(isKrispAlreadyInitializedError(new Error("SDK_ALREADY_INITIALIZED"))).toBe(true);
+    expect(isKrispAlreadyInitializedError(new Error("NetworkError when attempting to fetch resource."))).toBe(false);
+    expect(isKrispAlreadyInitializedError(null)).toBe(false);
+    expect(isKrispAlreadyInitializedError(undefined)).toBe(false);
+  });
+  it("serializes concurrent lifecycle operations in call order", async () => {
+    const queue = createSerialQueue();
+    const order: string[] = [];
+    const slow = queue.run(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      order.push("enable");
+      return "enabled";
+    });
+    const fast = queue.run(async () => {
+      order.push("reapply");
+      return "reapplied";
+    });
+    await expect(slow).resolves.toBe("enabled");
+    await expect(fast).resolves.toBe("reapplied");
+    expect(order).toEqual(["enable", "reapply"]);
+  });
+  it("a failed operation does not break the queue (retry after partial init still runs)", async () => {
+    const queue = createSerialQueue();
+    await expect(queue.run(async () => { throw new Error("SDK_ALREADY_INITIALIZED"); }))
+      .rejects.toThrow("SDK_ALREADY_INITIALIZED");
+    await expect(queue.run(async () => "fresh-retry")).resolves.toBe("fresh-retry");
+  });
+  it("init runs exactly once across racing enable + reapply", async () => {
+    // Simulates the hook: both callers check attachment before either
+    // init completes; serialization means the second sees the first's
+    // attachment and re-enables instead of re-initializing.
+    const queue = createSerialQueue();
+    let attached = false;
+    let initCount = 0;
+    const enable = () => queue.run(async () => {
+      const decision = krispAttachDecision({
+        attachedToTarget: attached,
+        processorInitialized: initCount > 0,
+      });
+      if (decision === "attach") {
+        initCount++;
+        await new Promise((r) => setTimeout(r, 10));
+        attached = true;
+      }
+      return decision;
+    });
+    const [first, second] = await Promise.all([enable(), enable()]);
+    expect(first).toBe("attach");
+    expect(second).toBe("enable-existing");
+    expect(initCount).toBe(1);
   });
 });

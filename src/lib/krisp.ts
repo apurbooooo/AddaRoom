@@ -202,3 +202,63 @@ export function resolveKrispEnableTarget<T>(
   if (isUsableKrispMicTrack(roomMicTrack)) return roomMicTrack as T;
   return null;
 }
+
+/**
+ * Krisp processor lifecycle (from @livekit/krisp-noise-filter 0.4.5
+ * dist source): a processor instance can be initialized exactly once.
+ * `track.setProcessor(p)` calls `p.init()`, which calls the inner
+ * KrispSDK.init(); a second init on the same instance throws
+ * SDK_ALREADY_INITIALIZED. `destroy()`/`dispose()` is terminal — the
+ * disposed flag is never reset, so a destroyed instance can never
+ * setEnabled(true) again. LiveKit also destroys the processor itself
+ * on stopProcessor/unpublish/disconnect. Consequences:
+ * - never setProcessor() an instance that was already initialized
+ *   unless it is still attached to that exact track (then just
+ *   setEnabled(true));
+ * - an initialized instance not attached to the target track (device
+ *   switch, rejoin, LiveKit destroyed it behind our back) must be
+ *   discarded and replaced with a fresh instance;
+ * - concurrent enable/reapply calls must be serialized, because
+ *   LiveKit only assigns track.getProcessor() after init completes,
+ *   so two racing enables both pass the "not attached yet" check and
+ *   the second init throws SDK_ALREADY_INITIALIZED.
+ */
+export type KrispAttachDecision = "enable-existing" | "attach" | "fresh-processor";
+
+export function krispAttachDecision(input: {
+  /** targetTrack.getProcessor() === processor */
+  attachedToTarget: boolean;
+  /** This instance already went through init() once. */
+  processorInitialized: boolean;
+}): KrispAttachDecision {
+  if (input.attachedToTarget) return "enable-existing";
+  if (input.processorInitialized) return "fresh-processor";
+  return "attach";
+}
+
+/** The SDK's double-init error — means "already running", not broken. */
+export function isKrispAlreadyInitializedError(err: unknown): boolean {
+  const message = (err as { message?: string })?.message ?? "";
+  return message.includes("SDK_ALREADY_INITIALIZED");
+}
+
+/**
+ * Serializes async lifecycle operations (enable/disable/reapply/
+ * cleanup) so they run one at a time in call order. A rejected
+ * operation does not break the chain for later ones.
+ */
+export function createSerialQueue(): {
+  run: <T>(operation: () => Promise<T>) => Promise<T>;
+} {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    run<T>(operation: () => Promise<T>): Promise<T> {
+      const result = tail.then(operation, operation);
+      tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    },
+  };
+}
