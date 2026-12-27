@@ -7,6 +7,7 @@ interface BrandLogoProps {
   withTagline?: boolean;
   symbolOnly?: boolean;
   className?: string;
+  onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
 const sizes = {
@@ -15,12 +16,13 @@ const sizes = {
   lg: { width: 208, height: 49, symbol: 46 },
 };
 
-export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "" }: BrandLogoProps) {
+export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", onClick }: BrandLogoProps) {
   const current = sizes[size];
 
   return (
     <Link
       href="/"
+      onClick={onClick}
       className={`inline-flex items-center gap-2.5 group select-none transition-transform active:scale-95 ${className}`}
       aria-label="AddaRoom Home"
     >

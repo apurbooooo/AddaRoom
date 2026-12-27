@@ -2172,8 +2172,8 @@ export function RoomView({
       {/* Top Header Bar */}
       <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly /></span>
-          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" /></span>
+          <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
+          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
           <div className="flex items-center gap-1.5 min-w-0">
             <span
