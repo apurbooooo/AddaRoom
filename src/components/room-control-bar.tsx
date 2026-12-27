@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { computePopoverPosition, type PopoverPosition } from "@/lib/popover-position";
 import {
   Mic,
   MicOff,
@@ -71,6 +73,99 @@ interface RoomControlBarProps {
   onLeaveRoom: () => void;
 }
 
+
+/**
+ * Popover rendered in a portal to document.body with fixed positioning
+ * anchored above its trigger button. The desktop control bar scrolls
+ * horizontally (overflow-x-auto), which also clips vertically, so an
+ * absolutely-positioned upward popover inside it is invisible. The portal
+ * escapes that clipping; position is clamped to the viewport and the
+ * panel scrolls internally when taller than the space above the bar.
+ */
+function AnchoredPopover({
+  anchorRefs,
+  onClose,
+  align = "start",
+  width,
+  className,
+  role,
+  ariaLabel,
+  children,
+}: {
+  anchorRefs: Array<React.RefObject<HTMLElement | null>>;
+  onClose: () => void;
+  align?: "start" | "center";
+  width?: number;
+  className?: string;
+  role?: string;
+  ariaLabel?: string;
+  children: React.ReactNode;
+}) {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = useState<PopoverPosition | null>(null);
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const anchor = anchorRefs
+        .map((ref) => ref.current)
+        .find((el) => el && el.getBoundingClientRect().width > 0);
+      const popover = popoverRef.current;
+      if (!anchor || !popover) return;
+      const rect = anchor.getBoundingClientRect();
+      const desiredWidth = width ?? popover.scrollWidth;
+      setPosition(
+        computePopoverPosition(rect, desiredWidth, window.innerWidth, window.innerHeight, { align }),
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+    // anchorRefs is a fresh array each render; refs themselves are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [align, width]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target)) return;
+      if (anchorRefs.some((ref) => ref.current?.contains(target))) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      role={role}
+      aria-label={ariaLabel}
+      className={className}
+      style={
+        position
+          ? {
+              position: "fixed",
+              left: position.left,
+              bottom: position.bottom,
+              width: position.width,
+              maxHeight: position.maxHeight,
+              overflowY: "auto",
+              zIndex: 60,
+            }
+          : { position: "fixed", left: 0, bottom: 0, visibility: "hidden", zIndex: 60 }
+      }
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 export function RoomControlBar({
   isMicEnabled,
   isVideoEnabled,
@@ -120,6 +215,10 @@ export function RoomControlBar({
   const [microphoneSoundOn, setMicrophoneSoundOn] = useState(soundManager.isMicrophoneEnabled());
   const [remoteMicrophoneSoundOn, setRemoteMicrophoneSoundOn] = useState(soundManager.isRemoteMicrophoneEnabled());
   const [mobileScreenShareWarning, setMobileScreenShareWarning] = useState<string | null>(null);
+  const audioButtonRef = useRef<HTMLButtonElement | null>(null);
+  const qualityButtonRef = useRef<HTMLButtonElement | null>(null);
+  const reactionsDesktopRef = useRef<HTMLButtonElement | null>(null);
+  const reactionsMobileRef = useRef<HTMLButtonElement | null>(null);
 
   const reactionsList = ["❤️", "😂", "👏", "😮", "👍", "🔥"];
 
@@ -172,7 +271,13 @@ export function RoomControlBar({
 
       {/* Floating Reactions Bar */}
       {showReactions && (
-      <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1rem)] overflow-x-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md z-50 animate-in slide-in-from-bottom-2 duration-150">
+      <AnchoredPopover
+        anchorRefs={[reactionsDesktopRef, reactionsMobileRef]}
+        onClose={() => setShowReactions(false)}
+        align="center"
+        ariaLabel="Reactions"
+        className="flex items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-2 duration-150"
+      >
           {reactionsList.map((emoji) => (
             <button
               key={emoji}
@@ -204,12 +309,19 @@ export function RoomControlBar({
           >
             ✋ {isHandRaised ? "Lower" : "Raise"}
           </button>
-        </div>
+      </AnchoredPopover>
       )}
 
       {/* Quality preset menu popover */}
       {showQualityMenu && (
-        <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 w-48 p-2 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl text-xs space-y-1 z-50 animate-in fade-in duration-150">
+        <AnchoredPopover
+          anchorRefs={[qualityButtonRef]}
+          onClose={() => setShowQualityMenu(false)}
+          align="center"
+          width={192}
+          ariaLabel="Screen share quality"
+          className="p-2 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl text-xs space-y-1 animate-in fade-in duration-150"
+        >
           <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-300">
             Screen Share Mode
           </p>
@@ -239,8 +351,183 @@ export function RoomControlBar({
               {label}
             </button>
           ))}
-        </div>
+        </AnchoredPopover>
       )}
+
+      {/* Audio Settings Popover / Panel */}
+      {showAudioSettings && (
+        <AnchoredPopover
+          anchorRefs={[audioButtonRef]}
+          onClose={() => setShowAudioSettings(false)}
+          width={352}
+          role="dialog"
+          ariaLabel="Microphone Audio Settings"
+          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-4 shadow-2xl text-left animate-in fade-in duration-150"
+        >
+          <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2a2a2a]">
+            <div>
+              <p className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Settings2 className="w-4 h-4 text-brand" />
+                Audio &amp; Noise Controls
+              </p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-gray-300">
+                Two independent filters for microphone audio.
+              </p>
+            </div>
+            <button
+              onClick={() => setShowAudioSettings(false)}
+              className="p-1 rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
+              aria-label="Close audio settings"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            <div className="rounded-xl border border-brand/20 bg-brand/[0.04] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Microphone input</span>
+                <span className="text-[10px] font-mono text-brand">{isMicEnabled ? `${micLevel}%` : "Muted"}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-[#242424]" aria-label="Live microphone input level">
+                <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-brand to-violet-500 transition-[width] duration-100" style={{ width: `${isMicEnabled ? micLevel : 0}%` }} />
+              </div>
+              {microphoneDevices.length > 0 && onSelectMicrophone && (
+                <label className="block text-[10px] text-gray-300">
+                  Input device
+                  <select value={selectedMicId} onChange={(event) => onSelectMicrophone(event.target.value)} className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand">
+                    <option value="">System default</option>
+                    {microphoneDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
+                  </select>
+                </label>
+              )}
+              {!isMicEnabled && <p className="text-[10px] text-gray-300">Turn on your microphone to see live input.</p>}
+            </div>
+            <div className="rounded-xl border border-[#2a2a2a] bg-black p-3 space-y-2">
+              <div className="flex items-center justify-between"><span className="font-semibold text-white">Notification preferences</span><span className="text-[10px] text-gray-300">This device</span></div>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={soundOn} onChange={handleToggleSound} className="accent-brand" /> Master sound</label>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={chatSoundOn} onChange={(event) => { setChatSoundOn(event.target.checked); soundManager.setChatEnabled(event.target.checked); }} className="accent-brand" /> Chat notifications</label>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={participantSoundOn} onChange={(event) => { setParticipantSoundOn(event.target.checked); soundManager.setParticipantEnabled(event.target.checked); }} className="accent-brand" /> Join / leave</label>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={microphoneSoundOn} onChange={(event) => { setMicrophoneSoundOn(event.target.checked); soundManager.setMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Microphone feedback</label>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={remoteMicrophoneSoundOn} onChange={(event) => { setRemoteMicrophoneSoundOn(event.target.checked); soundManager.setRemoteMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Remote mic changes</label>
+              <label className="block text-[10px] text-gray-300">Volume <input aria-label="Notification sound volume" type="range" min="0" max="1" step="0.05" value={soundVolume} onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }} className="mt-1 w-full accent-brand" /></label>
+              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={vibrationOn} onChange={handleToggleVibration} disabled={!soundManager.isVibrationSupported()} className="accent-brand" /> Vibration {soundManager.isVibrationSupported() ? "feedback" : "(unsupported)"}</label>
+            </div>
+            {/* Setting 1: WebRTC Native Browser Noise Suppression */}
+            <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
+                  <div>
+                    <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
+                    <p className="text-[10px] text-gray-300">WebRTC echo cancellation &amp; AGC</p>
+                  </div>
+                </div>
+                <button
+                  onClick={onToggleNoise}
+                  disabled={!isBrowserProcessingSupported}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] ${
+                    !isBrowserProcessingSupported
+                      ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
+                      : isNoiseEnabled
+                      ? "bg-brand text-black hover:bg-cyan-300"
+                      : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
+                  }`}
+                >
+                  {!isBrowserProcessingSupported ? "N/A" : isNoiseEnabled ? "ON" : "OFF"}
+                </button>
+              </div>
+              <p className="text-[11px] text-gray-300 leading-relaxed">
+                {isBrowserProcessingSupported
+                  ? "Requests native echo cancellation and noise suppression from your browser."
+                  : "Browser does not support native audio constraints."}
+              </p>
+            </div>
+
+            {/* Setting 2: LiveKit Krisp AI Noise Cancellation */}
+            <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className={`w-4 h-4 ${krispState === "on" ? "text-brand" : krispState === "loading" ? "text-amber-400 animate-spin" : "text-gray-300"}`} />
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-semibold text-white">Krisp AI Cancellation</p>
+                      <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
+                        LiveKit Cloud
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-gray-300">Deep neural filter for voice isolation</p>
+                  </div>
+                </div>
+                <button
+                  onClick={onToggleKrisp}
+                  disabled={krispState === "loading" || krispState === "unsupported"}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
+                    krispState === "unsupported"
+                      ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
+                      : krispState === "loading"
+                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-wait"
+                      : krispState === "on"
+                      ? "bg-brand text-black hover:bg-cyan-300"
+                      : krispState === "failed"
+                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
+                      : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
+                  }`}
+                >
+                  {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {krispState === "loading"
+                    ? "Loading..."
+                    : krispState === "unsupported"
+                    ? "N/A"
+                    : krispState === "on"
+                    ? "ON"
+                    : krispState === "failed"
+                    ? "Retry"
+                    : "OFF"}
+                </button>
+              </div>
+
+              {/* Krisp Status and Description */}
+              <div className="text-[11px] pt-1">
+                {krispState === "on" && (
+                  <p className="text-emerald-400 font-medium flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    Krisp AI active — background noise is eliminated.
+                  </p>
+                )}
+                {krispState === "loading" && (
+                  <p className="text-amber-300 font-medium flex items-center gap-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
+                    Downloading and initializing Krisp neural model...
+                  </p>
+                )}
+                {krispState === "unsupported" && (
+                  <p className="text-gray-300 leading-tight">
+                    Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
+                  </p>
+                )}
+                {krispState === "failed" && (
+                  <p className="text-rose-400 font-medium leading-tight">
+                    {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
+                  </p>
+                )}
+                {krispState === "off" && (
+                  <p className="text-gray-300 leading-tight">
+                    Model downloads only when enabled. Isolates voice and eliminates background chatter.
+                  </p>
+                )}
+                {!isMicEnabled && krispState !== "unsupported" && (
+                  <p className="text-amber-400/80 text-[10px] mt-1 flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3 flex-shrink-0" />
+                    Microphone is muted. Turn on mic to apply.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </AnchoredPopover>
+      )}
+
 
       {/* Desktop Bar (sm: and up) */}
       <div className="hidden sm:flex max-w-6xl mx-auto items-center justify-between gap-2 lg:gap-4 min-w-0 overflow-x-auto pb-0.5">
@@ -285,6 +572,7 @@ export function RoomControlBar({
           {/* Audio settings button with indicator when Krisp is ON */}
           <div className="relative flex-shrink-0">
             <button
+              ref={audioButtonRef}
               onClick={() => setShowAudioSettings((prev) => !prev)}
               className="relative flex items-center gap-1.5 px-2.5 py-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex-shrink-0"
               title="Microphone and Audio Settings"
@@ -399,6 +687,7 @@ export function RoomControlBar({
               <Monitor className="w-5 h-5" />
             </button>
             <button
+              ref={qualityButtonRef}
               onClick={() => setShowQualityMenu((prev) => !prev)}
               className={`px-1.5 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md min-h-[48px] flex items-center justify-center ${
                 isScreenSharing
@@ -413,179 +702,9 @@ export function RoomControlBar({
             </button>
           </div>
 
-          {/* Audio Settings Popover / Panel */}
-          {showAudioSettings && (
-            <div
-              className="absolute bottom-full left-0 mb-2 z-50 w-[min(22rem,calc(100vw-1.5rem))] max-sm:fixed max-sm:bottom-20 max-sm:left-3 max-sm:mb-0 rounded-2xl bg-[#111111] border border-[#2a2a2a] p-4 shadow-2xl text-left animate-in fade-in duration-150"
-              role="dialog"
-              aria-label="Microphone Audio Settings"
-            >
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2a2a2a]">
-                <div>
-                  <p className="text-sm font-bold text-white flex items-center gap-1.5">
-                    <Settings2 className="w-4 h-4 text-brand" />
-                    Audio &amp; Noise Controls
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-gray-300">
-                    Two independent filters for microphone audio.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setShowAudioSettings(false)}
-                  className="p-1 rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
-                  aria-label="Close audio settings"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="mt-3 space-y-3 text-xs">
-                <div className="rounded-xl border border-brand/20 bg-brand/[0.04] p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">Microphone input</span>
-                    <span className="text-[10px] font-mono text-brand">{isMicEnabled ? `${micLevel}%` : "Muted"}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-[#242424]" aria-label="Live microphone input level">
-                    <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-brand to-violet-500 transition-[width] duration-100" style={{ width: `${isMicEnabled ? micLevel : 0}%` }} />
-                  </div>
-                  {microphoneDevices.length > 0 && onSelectMicrophone && (
-                    <label className="block text-[10px] text-gray-300">
-                      Input device
-                      <select value={selectedMicId} onChange={(event) => onSelectMicrophone(event.target.value)} className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand">
-                        <option value="">System default</option>
-                        {microphoneDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  {!isMicEnabled && <p className="text-[10px] text-gray-300">Turn on your microphone to see live input.</p>}
-                </div>
-                <div className="rounded-xl border border-[#2a2a2a] bg-black p-3 space-y-2">
-                  <div className="flex items-center justify-between"><span className="font-semibold text-white">Notification preferences</span><span className="text-[10px] text-gray-300">This device</span></div>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={soundOn} onChange={handleToggleSound} className="accent-brand" /> Master sound</label>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={chatSoundOn} onChange={(event) => { setChatSoundOn(event.target.checked); soundManager.setChatEnabled(event.target.checked); }} className="accent-brand" /> Chat notifications</label>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={participantSoundOn} onChange={(event) => { setParticipantSoundOn(event.target.checked); soundManager.setParticipantEnabled(event.target.checked); }} className="accent-brand" /> Join / leave</label>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={microphoneSoundOn} onChange={(event) => { setMicrophoneSoundOn(event.target.checked); soundManager.setMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Microphone feedback</label>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={remoteMicrophoneSoundOn} onChange={(event) => { setRemoteMicrophoneSoundOn(event.target.checked); soundManager.setRemoteMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Remote mic changes</label>
-                  <label className="block text-[10px] text-gray-300">Volume <input aria-label="Notification sound volume" type="range" min="0" max="1" step="0.05" value={soundVolume} onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }} className="mt-1 w-full accent-brand" /></label>
-                  <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={vibrationOn} onChange={handleToggleVibration} disabled={!soundManager.isVibrationSupported()} className="accent-brand" /> Vibration {soundManager.isVibrationSupported() ? "feedback" : "(unsupported)"}</label>
-                </div>
-                {/* Setting 1: WebRTC Native Browser Noise Suppression */}
-                <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
-                      <div>
-                        <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
-                        <p className="text-[10px] text-gray-300">WebRTC echo cancellation &amp; AGC</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={onToggleNoise}
-                      disabled={!isBrowserProcessingSupported}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] ${
-                        !isBrowserProcessingSupported
-                          ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                          : isNoiseEnabled
-                          ? "bg-brand text-black hover:bg-cyan-300"
-                          : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
-                      }`}
-                    >
-                      {!isBrowserProcessingSupported ? "N/A" : isNoiseEnabled ? "ON" : "OFF"}
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-gray-300 leading-relaxed">
-                    {isBrowserProcessingSupported
-                      ? "Requests native echo cancellation and noise suppression from your browser."
-                      : "Browser does not support native audio constraints."}
-                  </p>
-                </div>
-
-                {/* Setting 2: LiveKit Krisp AI Noise Cancellation */}
-                <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className={`w-4 h-4 ${krispState === "on" ? "text-brand" : krispState === "loading" ? "text-amber-400 animate-spin" : "text-gray-300"}`} />
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-semibold text-white">Krisp AI Cancellation</p>
-                          <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
-                            LiveKit Cloud
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-gray-300">Deep neural filter for voice isolation</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={onToggleKrisp}
-                      disabled={krispState === "loading" || krispState === "unsupported"}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
-                        krispState === "unsupported"
-                          ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                          : krispState === "loading"
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-wait"
-                          : krispState === "on"
-                          ? "bg-brand text-black hover:bg-cyan-300"
-                          : krispState === "failed"
-                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
-                          : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
-                      }`}
-                    >
-                      {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {krispState === "loading"
-                        ? "Loading..."
-                        : krispState === "unsupported"
-                        ? "N/A"
-                        : krispState === "on"
-                        ? "ON"
-                        : krispState === "failed"
-                        ? "Retry"
-                        : "OFF"}
-                    </button>
-                  </div>
-
-                  {/* Krisp Status and Description */}
-                  <div className="text-[11px] pt-1">
-                    {krispState === "on" && (
-                      <p className="text-emerald-400 font-medium flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                        Krisp AI active — background noise is eliminated.
-                      </p>
-                    )}
-                    {krispState === "loading" && (
-                      <p className="text-amber-300 font-medium flex items-center gap-1">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-                        Downloading and initializing Krisp neural model...
-                      </p>
-                    )}
-                    {krispState === "unsupported" && (
-                      <p className="text-gray-300 leading-tight">
-                        Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
-                      </p>
-                    )}
-                    {krispState === "failed" && (
-                      <p className="text-rose-400 font-medium leading-tight">
-                        {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
-                      </p>
-                    )}
-                    {krispState === "off" && (
-                      <p className="text-gray-300 leading-tight">
-                        Model downloads only when enabled. Isolates voice and eliminates background chatter.
-                      </p>
-                    )}
-                    {!isMicEnabled && krispState !== "unsupported" && (
-                      <p className="text-amber-400/80 text-[10px] mt-1 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                        Microphone is muted. Turn on mic to apply.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
           {/* Reactions Toggle */}
           <button
+            ref={reactionsDesktopRef}
             onClick={() => setShowReactions((prev) => !prev)}
             className="p-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0"
             title="Send Reaction"
@@ -703,6 +822,7 @@ export function RoomControlBar({
 
         {/* 4. Reactions & Hand */}
         <button
+          ref={reactionsMobileRef}
           onClick={() => setShowReactions((prev) => !prev)}
           className={`relative min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl flex items-center justify-center transition-colors flex-shrink-0 shadow-md ${
             showReactions
@@ -711,6 +831,7 @@ export function RoomControlBar({
           }`}
           title="Reactions & Hand Raise"
           aria-label="Send reaction or raise hand"
+          aria-expanded={showReactions}
         >
           <Smile className="w-5 h-5 text-violet-300" />
           {isHandRaised && (
