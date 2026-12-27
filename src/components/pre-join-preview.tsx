@@ -274,7 +274,7 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
     );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm" {...modal.backdropProps}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center safe-area-dialog bg-black/90 backdrop-blur-sm" {...modal.backdropProps}>
       <div
         ref={modal.dialogRef}
         {...modal.dialogProps}

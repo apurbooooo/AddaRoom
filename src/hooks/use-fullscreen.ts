@@ -9,8 +9,10 @@ interface UseFullscreenReturn {
 }
 
 /**
- * Manages browser fullscreen state.
- * Handles iOS Safari gracefully (fullscreen API unavailable).
+ * Manages browser fullscreen state. iOS Safari has no element
+ * fullscreen for divs, so there the room shell goes pseudo-fullscreen
+ * (fixed, safe-area padded, via a class on <html>) instead of the
+ * button being dead.
  */
 type WebkitDocument = Document & {
   webkitFullscreenElement?: Element | null;
@@ -21,18 +23,22 @@ type WebkitElement = HTMLElement & {
 };
 
 export function useFullscreen(): UseFullscreenReturn {
-  const isSupported =
+  const hasNativeFullscreen =
     typeof document !== "undefined" &&
     (typeof document.documentElement.requestFullscreen === "function" ||
       typeof (document.documentElement as WebkitElement).webkitRequestFullscreen ===
         "function");
+  // Pseudo-fullscreen fallback means the toggle always does something.
+  const isSupported = true;
 
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
+  const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
 
   useEffect(() => {
-    if (!isSupported) return;
+    if (!hasNativeFullscreen) return;
     const handler = () => {
-      setIsFullscreen(
+      setIsNativeFullscreen(
         !!(document.fullscreenElement ||
           (document as WebkitDocument).webkitFullscreenElement),
       );
@@ -43,10 +49,33 @@ export function useFullscreen(): UseFullscreenReturn {
       document.removeEventListener("fullscreenchange", handler);
       document.removeEventListener("webkitfullscreenchange", handler);
     };
-  }, [isSupported]);
+  }, [hasNativeFullscreen]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("addaroom-pseudo-fullscreen", isPseudoFullscreen);
+    if (!isPseudoFullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsPseudoFullscreen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      document.documentElement.classList.remove("addaroom-pseudo-fullscreen");
+    };
+  }, [isPseudoFullscreen]);
 
   const toggleFullscreen = useCallback(async () => {
-    if (!isSupported) return;
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false);
+      return;
+    }
+    if (!hasNativeFullscreen) {
+      setIsPseudoFullscreen(true);
+      return;
+    }
     try {
       const doc = document as WebkitDocument;
       const root = document.documentElement as WebkitElement;
@@ -62,9 +91,10 @@ export function useFullscreen(): UseFullscreenReturn {
         await doc.webkitExitFullscreen?.();
       }
     } catch (err) {
-      console.warn("[useFullscreen] Fullscreen toggle failed:", err);
+      console.warn("[useFullscreen] Native fullscreen failed, using pseudo-fullscreen:", err);
+      setIsPseudoFullscreen(true);
     }
-  }, [isSupported]);
+  }, [hasNativeFullscreen, isPseudoFullscreen]);
 
   return { isFullscreen, toggleFullscreen, isSupported };
 }

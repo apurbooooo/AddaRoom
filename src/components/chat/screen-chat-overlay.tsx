@@ -50,7 +50,7 @@ export function ScreenChatOverlay({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-0 z-30 px-6 flex flex-col ${positionClasses} overflow-hidden`} aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 z-30 flex flex-col ${positionClasses} overflow-hidden`} style={{ paddingLeft: "max(1.5rem, env(safe-area-inset-left, 0px))", paddingRight: "max(1.5rem, env(safe-area-inset-right, 0px))" }} aria-hidden="true"
     >
       <div className="flex flex-col gap-2 max-w-sm w-full">
         {visibleMessages.map((msg) => {

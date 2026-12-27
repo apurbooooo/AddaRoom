@@ -171,7 +171,7 @@ export function MovieStreamDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 max-sm:items-end max-sm:p-0"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 max-sm:items-end max-sm:p-0 safe-area-dialog-top"
       {...modal.backdropProps}
     >
       <div

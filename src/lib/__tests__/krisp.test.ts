@@ -10,6 +10,7 @@ import {
   micNoiseSuppression,
   saveKrispPreference,
   shouldIdlePreloadKrisp,
+  krispErrorDetail,
 } from "@/lib/krisp";
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -152,5 +153,24 @@ describe("isUsableKrispMicTrack / resolveKrispEnableTarget (muted enable -> pend
     const roomMic = liveTrack();
     expect(resolveKrispEnableTarget(override, roomMic)).toBe(override);
     expect(resolveKrispEnableTarget(null, roomMic)).toBe(roomMic);
+  });
+});
+
+describe("iOS Krisp path (defer construction to a gesture)", () => {
+  it("never idle-preloads on iOS, even with a saved preference", () => {
+    expect(shouldIdlePreloadKrisp({ supported: true, isIOS: true })).toBe(false);
+    expect(shouldIdlePreloadKrisp({ supported: true, isIOS: true, preferenceOn: true })).toBe(false);
+  });
+  it("uses low quality and SDK-default buffering on iOS/Safari", () => {
+    expect(krispProcessorOptions(8, { isIOS: true })).toEqual({ quality: "low" });
+    expect(krispProcessorOptions(8, { isSafari: true })).toEqual({ quality: "low" });
+    expect(krispProcessorOptions(8, { isIOS: false }).quality).toBe("high");
+  });
+  it("formats a short error detail for diagnosis", () => {
+    const err = new Error("worklet failed"); err.name = "NotSupportedError";
+    expect(krispErrorDetail(err)).toBe("NotSupportedError: worklet failed");
+    expect(krispErrorDetail(new Error("boom"))).toBe("boom");
+    expect(krispErrorDetail(null)).toBe("unknown error");
+    expect(krispErrorDetail(new Error("x".repeat(300))).length).toBeLessThanOrEqual(160);
   });
 });

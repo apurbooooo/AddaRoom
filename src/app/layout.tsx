@@ -37,7 +37,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="min-h-screen bg-[#070A12] text-white flex flex-col" suppressHydrationWarning>
+      <body className="min-h-[100dvh] bg-[#070A12] text-white flex flex-col" suppressHydrationWarning>
         {children}
       </body>
     </html>

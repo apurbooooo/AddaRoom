@@ -2004,7 +2004,7 @@ export function RoomView({
       },
     }[exitKind];
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white">
+      <div className="min-h-[100dvh] bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div
           className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl"
           role="alertdialog"
@@ -2051,7 +2051,7 @@ export function RoomView({
 
   if (connectingError) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white">
+      <div className="min-h-[100dvh] bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl">
           <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center mx-auto mb-4">
             <AlertTriangle className="w-6 h-6" />
@@ -2094,7 +2094,7 @@ export function RoomView({
       ? "Reconnecting to your circle"
       : "Joining your circle";
     return (
-      <div className="relative min-h-screen overflow-hidden bg-black flex flex-col items-center justify-center p-6 text-white">
+      <div className="relative min-h-[100dvh] overflow-hidden bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div className="pointer-events-none absolute -top-32 h-80 w-80 rounded-full bg-brand/10 blur-3xl" />
         <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-3xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl shadow-brand/5">
           <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand/15 text-brand ring-1 ring-brand/30 animate-pulse">
@@ -2121,7 +2121,7 @@ export function RoomView({
       </div>
 
       {/* Top Header Bar */}
-      <header className="room-header min-h-14 border-b border-[#2a2a2a] bg-black/90 px-2.5 sm:px-4 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
+      <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <BrandLogo size="sm" />
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
@@ -2459,7 +2459,7 @@ export function RoomView({
                 <MediaStage currentItem={mediaQueue.currentItem} isPlaying={mediaQueue.isPlaying} currentTime={mediaQueue.currentTime} isHost={mediaQueue.canControlCurrentItem} canAddMedia={true} onPlay={mediaQueue.play} onPause={mediaQueue.pause} onSeek={mediaQueue.seek} onEnded={mediaQueue.nextItem} onOpenAddMedia={() => setIsAddMediaOpen(true)} onTimeUpdate={mediaQueue.setCurrentTime} />
               </section>
               <section className="h-28 sm:h-32 flex-shrink-0 border-t border-[#222]">
-                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} />
+                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} isMicEnabled={isMicEnabled} onToggleMic={handleToggleMic} onLeaveRoom={handleLeaveRoom} />
               </section>
             </>
           ) : <ParticipantGrid
@@ -2475,6 +2475,9 @@ export function RoomView({
             onStopScreenShare={() => handleToggleScreenShare()}
             qualityMode={qualityMode}
             onChangeQualityMode={handleChangeQualityMode}
+            isMicEnabled={isMicEnabled}
+            onToggleMic={handleToggleMic}
+            onLeaveRoom={handleLeaveRoom}
           />}
 
           {screenAudioAvailable === true && isScreenSharing && (
@@ -2541,7 +2544,7 @@ export function RoomView({
                 onClick={() => setMobileDrawer(null)}
               />
               <section
-                className={`relative z-10 w-full rounded-t-3xl border border-[#292929] border-b-0 bg-[#0b0b0b] flex flex-col overflow-hidden pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl ${
+                className={`relative z-10 w-full rounded-t-3xl border border-[#292929] border-b-0 bg-[#0b0b0b] flex flex-col overflow-hidden pb-[calc(1rem+env(safe-area-inset-bottom))] safe-area-sheet shadow-2xl ${
                   mobileDrawer === "chat" ? "h-[85dvh]" : "max-h-[80dvh] min-h-[45dvh]"
                 }`}
               >
@@ -2731,7 +2734,7 @@ export function RoomView({
       {/* Leave confirmation (custom modal, not native confirm) */}
       {isLeaveConfirmOpen && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm safe-area-dialog"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="leave-title"
@@ -2766,7 +2769,7 @@ export function RoomView({
       {/* Kick confirmation */}
       {pendingKick && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm safe-area-dialog"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="kick-title"
@@ -2802,7 +2805,7 @@ export function RoomView({
           toast node lingers in the DOM after dismissal. */}
       {toasts.length > 0 && (
       <div
-        className="pointer-events-none fixed bottom-24 left-1/2 z-[70] flex w-full max-w-sm -translate-x-1/2 flex-col items-center gap-2 px-4"
+        className="pointer-events-none fixed left-1/2 z-[90] flex w-full max-w-sm -translate-x-1/2 flex-col items-center gap-2 px-4" style={{ bottom: "calc(6rem + env(safe-area-inset-bottom, 0px))" }}
         aria-live="polite"
       >
         {toasts.map((toast) => (

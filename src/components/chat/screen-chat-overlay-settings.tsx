@@ -46,7 +46,7 @@ export function ScreenChatOverlaySettings({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150" {...modal.backdropProps}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center safe-area-dialog bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150" {...modal.backdropProps}>
       <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Screen chat overlay settings" className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-800 p-5 shadow-2xl text-slate-100">
         <button
           onClick={onClose}

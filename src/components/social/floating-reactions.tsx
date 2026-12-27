@@ -28,7 +28,7 @@ export function FloatingReactions({ reactions }: FloatingReactionsProps) {
   if (renderedReactions.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden" aria-hidden="true">
+    <div className="pointer-events-none fixed inset-0 z-[85] overflow-hidden" aria-hidden="true">
       {renderedReactions.map((item) => (
         <div
           key={item.id}

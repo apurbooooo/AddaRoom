@@ -32,6 +32,8 @@ export function saveKrispPreference(
 
 export interface KrispPreloadGateInput {
   supported: boolean;
+  /** iOS WebKit: never construct the processor before a user gesture. */
+  isIOS?: boolean;
   /** navigator.connection.saveData */
   saveData?: boolean;
   /** navigator.connection.effectiveType: "slow-2g" | "2g" | "3g" | "4g" */
@@ -48,6 +50,11 @@ export interface KrispPreloadGateInput {
  */
 export function shouldIdlePreloadKrisp(input: KrispPreloadGateInput): boolean {
   if (!input.supported) return false;
+  // iOS Safari/PWA: constructing the Krisp processor (AudioWorklet +
+  // WASM) before a user gesture can poison the cached processor so the
+  // real enable on unmute fails. Idle preload is skipped entirely;
+  // construction is deferred to the toggle/unmute gesture.
+  if (input.isIOS) return false;
   if (input.preferenceOn) return true;
   if (input.saveData) return false;
   if (input.effectiveType === "slow-2g" || input.effectiveType === "2g" || input.effectiveType === "3g") {
@@ -58,8 +65,13 @@ export function shouldIdlePreloadKrisp(input: KrispPreloadGateInput): boolean {
 
 export interface KrispProcessorOptions {
   quality: "low" | "medium" | "high";
-  bufferOverflowMs: number;
-  bufferDropMs: number;
+  bufferOverflowMs?: number;
+  bufferDropMs?: number;
+}
+
+export interface KrispPlatformEnv {
+  isIOS?: boolean;
+  isSafari?: boolean;
 }
 
 /**
@@ -71,13 +83,33 @@ export interface KrispProcessorOptions {
  * - bufferDropMs 250ms caps worst-case added latency (SDK default flush
  *   threshold is 500ms); frames are dropped rather than played late.
  */
-export function krispProcessorOptions(hardwareConcurrency?: number): KrispProcessorOptions {
+export function krispProcessorOptions(
+  hardwareConcurrency?: number,
+  platform?: KrispPlatformEnv,
+): KrispProcessorOptions {
+  // iOS WebKit (Safari + installed PWA): the conservative path. Low
+  // model quality (iPhones report many cores but thermal/CPU headroom
+  // for realtime WASM is smaller, and "high" can fall behind realtime)
+  // and SDK-default buffering — the custom tight buffer options are
+  // one more init variable on a platform where init is already flaky.
+  if (platform?.isIOS || platform?.isSafari) {
+    return { quality: "low" };
+  }
   const cores = hardwareConcurrency ?? 4;
   return {
     quality: cores >= 8 ? "high" : cores >= 4 ? "medium" : "low",
     bufferOverflowMs: 50,
     bufferDropMs: 250,
   };
+}
+
+/** Short "Name: message" detail for diagnosing a failed Krisp start. */
+export function krispErrorDetail(err: unknown): string {
+  if (!err) return "unknown error";
+  const name = (err as { name?: string })?.name;
+  const message = (err as { message?: string })?.message ?? String(err);
+  const detail = name && name !== "Error" ? `${name}: ${message}` : message;
+  return detail.length > 160 ? `${detail.slice(0, 157)}…` : detail;
 }
 
 /**

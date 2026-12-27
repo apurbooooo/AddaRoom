@@ -23,7 +23,7 @@ export function RoomNotificationToast({ notifications, onDismiss, onOpenChat }: 
 
   return (
     <div
-      className="pointer-events-none fixed right-3 z-40 flex w-[min(25rem,calc(100vw-1.5rem))] flex-col gap-2 sm:right-5"
+      className="pointer-events-none fixed right-[max(0.75rem,env(safe-area-inset-right))] z-[90] flex w-[min(25rem,calc(100vw-1.5rem))] flex-col gap-2 sm:right-5"
       style={{ top: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
       role="region"
       aria-label="Room notifications"

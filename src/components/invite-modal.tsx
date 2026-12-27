@@ -75,7 +75,7 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200" {...modal.backdropProps}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center safe-area-dialog bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200" {...modal.backdropProps}>
       <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Invite friends" className="invite-modal relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl text-slate-100">
         <button
           onClick={onClose}

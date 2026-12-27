@@ -104,7 +104,7 @@ export default function JoinRoomPage({
   };
 
   return (
-    <AnimatedBackground variant="rich" className="min-h-screen text-white flex flex-col">
+    <AnimatedBackground variant="rich" className="min-h-[100dvh] text-white flex flex-col">
       <header className="border-b border-[#1a1a1a] bg-black/70 backdrop-blur-md px-6 py-4 flex items-center justify-between">
         <BrandLogo size="md" />
       </header>

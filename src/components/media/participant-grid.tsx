@@ -21,6 +21,9 @@ interface ParticipantGridProps {
   onStopScreenShare?: () => void;
   qualityMode: ScreenShareQualityMode;
   onChangeQualityMode?: (mode: ScreenShareQualityMode) => void;
+  isMicEnabled?: boolean;
+  onToggleMic?: () => void;
+  onLeaveRoom?: () => void;
 }
 
 export function ParticipantGrid({
@@ -36,6 +39,9 @@ export function ParticipantGrid({
   onStopScreenShare,
   qualityMode,
   onChangeQualityMode,
+  isMicEnabled,
+  onToggleMic,
+  onLeaveRoom,
 }: ParticipantGridProps) {
   // Combine all active participants. The 🎬 Movie ingress is a
   // pseudo-participant: it belongs on the stage, never in the people
@@ -72,11 +78,14 @@ export function ParticipantGrid({
             onChangeQualityMode={onChangeQualityMode}
             additionalSharerNames={screenSharers.slice(1).map((p) => p.name || p.identity)}
             isMovieStream={isMovieParticipant(screenSharer)}
+            isMicEnabled={isMicEnabled}
+            onToggleMic={onToggleMic}
+            onLeaveRoom={onLeaveRoom}
           />
         </div>
 
         {/* Compact Participant Strip */}
-        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2">
+        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2 max-md:landscape:hidden">
           {humanParticipants.map((p) => (
             <div
               key={p.identity}

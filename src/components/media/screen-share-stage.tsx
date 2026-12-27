@@ -4,7 +4,8 @@ import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
 import { ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
 import { ChatMessagePacket, OverlayChatConfig, ScreenShareQualityMode } from "@/types";
 import { Participant, Track, TrackPublication } from "livekit-client";
-import { ChevronUp, Maximize2, Minimize2, MessageSquare, Monitor, MonitorUp, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronUp, Maximize2, Mic, MicOff, Minimize2, MessageSquare, Monitor, MonitorUp, PhoneOff, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import { fullscreenStrategy } from "@/lib/mobile-support";
 import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "./share-quality-picker";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +25,10 @@ interface ScreenShareStageProps {
     additionalSharerNames?: string[];
     /** True when the stage is the ffmpeg movie stream, not a screen share. */
     isMovieStream?: boolean;
+    /** Minimal fullscreen chrome: mic toggle + leave without exiting. */
+    isMicEnabled?: boolean;
+    onToggleMic?: () => void;
+    onLeaveRoom?: () => void;
 }
 
 export function ScreenShareStage({
@@ -39,12 +44,19 @@ export function ScreenShareStage({
     onChangeQualityMode,
     additionalSharerNames = [],
     isMovieStream = false,
+    isMicEnabled,
+    onToggleMic,
+    onLeaveRoom,
 }: ScreenShareStageProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const audioRef = useRef<HTMLAudioElement>(null);
 
-    const [isFullscreen, setIsFullscreen] = useState(false);
+    const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+    // iOS Safari has no element fullscreen for divs: pseudo-fullscreen
+    // is a fixed, safe-area-padded stage above every bar instead.
+    const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
+    const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
     const [actualResolution, setActualResolution] = useState<{ width: number; height: number } | null>(null);
     const [isMuted, setIsMuted] = useState(false);
     const [showOverlaySettings, setShowOverlaySettings] = useState(false);
@@ -155,41 +167,64 @@ export function ScreenShareStage({
         };
     }, [participant, isLocal, renderLiveVideo]);
 
-    // Handle Fullscreen
+    // Handle Fullscreen: native where available, pseudo-fullscreen
+    // (fixed stage) on iOS Safari and as the catch fallback, so the
+    // chat overlay and controls survive — unlike video-only
+    // webkitEnterFullscreen, which would drop them.
     const toggleFullscreen = async () => {
-        if (!containerRef.current) return;
-        if (!document.fullscreenElement && typeof containerRef.current.requestFullscreen !== "function") {
-            showFullscreenHint("Fullscreen is unavailable in this browser. Rotate your phone or add AddaRoom to your Home Screen for a room-like view.");
+        if (isPseudoFullscreen) {
+            setIsPseudoFullscreen(false);
             return;
         }
-        try {
-            if (!document.fullscreenElement) {
-                await containerRef.current.requestFullscreen();
-                setIsFullscreen(true);
+        if (document.fullscreenElement) {
+            try { await document.exitFullscreen(); } catch { /* already out */ }
+            try { (screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.(); } catch { /* unsupported */ }
+            setIsNativeFullscreen(false);
+            return;
+        }
+        const container = containerRef.current;
+        const strategy = fullscreenStrategy(!!container && typeof container.requestFullscreen === "function");
+        if (strategy === "native" && container) {
+            try {
+                await container.requestFullscreen();
+                setIsNativeFullscreen(true);
                 if (window.matchMedia("(orientation: portrait)").matches) {
                     try {
                         const orientation = screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void> };
                         await orientation?.lock?.("landscape");
                     } catch { /* iOS and many browsers do not support orientation lock */ }
                 }
-            } else {
-                await document.exitFullscreen();
-                try { (screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.(); } catch { /* unsupported */ }
-                setIsFullscreen(false);
+                return;
+            } catch (err) {
+                console.warn("Native fullscreen failed, using pseudo-fullscreen:", err);
             }
-        } catch (err) {
-            console.warn("Fullscreen toggle error:", err);
-            showFullscreenHint("Your browser could not enter fullscreen. Rotate your phone to view the shared screen wider.");
         }
+        setIsPseudoFullscreen(true);
+        setShowControls(true);
     };
 
     useEffect(() => {
         const handleFsChange = () => {
-            setIsFullscreen(!!document.fullscreenElement);
+            setIsNativeFullscreen(!!document.fullscreenElement);
         };
         document.addEventListener("fullscreenchange", handleFsChange);
         return () => document.removeEventListener("fullscreenchange", handleFsChange);
     }, []);
+
+    // Pseudo-fullscreen: lock body scroll + Escape exits.
+    useEffect(() => {
+        if (!isPseudoFullscreen) return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setIsPseudoFullscreen(false);
+        };
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            document.removeEventListener("keydown", onKeyDown);
+        };
+    }, [isPseudoFullscreen]);
 
     useEffect(() => {
         const query = window.matchMedia("(orientation: portrait)");
@@ -229,9 +264,21 @@ export function ScreenShareStage({
         <div
             ref={containerRef}
             onPointerMove={revealControls}
-            onTouchStart={revealControls}
+            onClick={(event) => {
+                // Tap the video/stage itself toggles chrome in fullscreen;
+                // taps on buttons/inputs keep their own behavior.
+                if (!isFullscreen) return;
+                const target = event.target as HTMLElement;
+                if (target === containerRef.current || target === videoRef.current) {
+                    setShowControls((visible) => !visible);
+                }
+            }}
             className={`relative w-full h-full rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-[#252525] shadow-2xl group ${
-                isFullscreen ? "rounded-none border-none screen-share-fullscreen" : ""
+                isPseudoFullscreen
+                    ? "screen-share-pseudo-fullscreen"
+                    : isNativeFullscreen
+                      ? "rounded-none border-none screen-share-fullscreen"
+                      : ""
             }`}
         >
             {renderLiveVideo ? (
@@ -267,7 +314,7 @@ export function ScreenShareStage({
             <ScreenChatOverlay messages={messages} currentParticipantId={currentParticipantId} config={overlayConfig} />
 
             {/* Top Floating Controls Bar */}
-            <div className={`absolute top-3 left-3 right-3 flex items-center justify-between z-40 pointer-events-none transition-opacity ${isFullscreen && !showControls ? "opacity-0" : "opacity-100"}`}>
+            <div className={`absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] flex items-center justify-between z-40 pointer-events-none transition-opacity ${isFullscreen && !showControls ? "opacity-0" : "opacity-100"}`}>
                 <div className="flex items-center gap-2 pointer-events-auto">
                     <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-white shadow-lg">
                         <Monitor className="w-4 h-4 text-brand" />
@@ -347,6 +394,57 @@ export function ScreenShareStage({
                     )}
                 </div>
             </div>
+
+            {isFullscreen && (
+                <>
+                    <button
+                        onClick={toggleFullscreen}
+                        className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
+                        aria-label="Exit fullscreen"
+                    >
+                        <Minimize2 className="h-4 w-4" aria-hidden /> Exit
+                    </button>
+                    <div className={`absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 transition-opacity ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}`}>
+                        {onToggleMic && (
+                            <button
+                                onClick={onToggleMic}
+                                className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 shadow-lg backdrop-blur-md ${isMicEnabled ? "bg-black/85 text-white" : "bg-rose-600 text-white"}`}
+                                aria-label={isMicEnabled ? "Mute microphone" : "Unmute microphone"}
+                                aria-pressed={!isMicEnabled}
+                            >
+                                {isMicEnabled ? <Mic className="h-5 w-5" aria-hidden /> : <MicOff className="h-5 w-5" aria-hidden />}
+                            </button>
+                        )}
+                        <button
+                            onClick={() => { setShowChat((visible) => !visible); onOpenChat(); }}
+                            className="relative flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg backdrop-blur-md"
+                            aria-label={showChat ? "Close chat" : "Open chat"}
+                        >
+                            <MessageSquare className="h-5 w-5" aria-hidden />
+                            {unreadCount > 0 && !showChat && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[9px] font-bold text-black">{unreadCount > 9 ? "9+" : unreadCount}</span>}
+                        </button>
+                        {!isLocal && (
+                            <button
+                                onClick={() => setIsMuted((prev) => !prev)}
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg backdrop-blur-md"
+                                aria-label={isMuted ? "Unmute screen audio" : "Mute screen audio"}
+                                aria-pressed={isMuted}
+                            >
+                                {isMuted ? <VolumeX className="h-5 w-5 text-rose-400" aria-hidden /> : <Volume2 className="h-5 w-5" aria-hidden />}
+                            </button>
+                        )}
+                        {onLeaveRoom && (
+                            <button
+                                onClick={onLeaveRoom}
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-rose-500/40 bg-rose-600/25 text-rose-200 shadow-lg backdrop-blur-md"
+                                aria-label="Leave room"
+                            >
+                                <PhoneOff className="h-5 w-5" aria-hidden />
+                            </button>
+                        )}
+                    </div>
+                </>
+            )}
 
             {additionalSharerNames.length > 0 && (
                 <p role="status" className="absolute left-3 top-16 z-40 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100">

@@ -31,7 +31,8 @@ import {
 } from "lucide-react";
 import { ScreenShareQualityMode } from "@/types";
 import { soundManager } from "@/lib/sound-effects";
-import { isScreenShareSupported, shareQualityOption } from "@/lib/media-constraints";
+import { shareQualityOption } from "@/lib/media-constraints";
+import { screenShareSupport } from "@/lib/mobile-support";
 import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
 import { noisePillAction } from "@/lib/krisp";
@@ -119,7 +120,11 @@ function AnchoredPopover({
       const rect = anchor.getBoundingClientRect();
       const desiredWidth = width ?? popover.scrollWidth;
       setPosition(
-        computePopoverPosition(rect, desiredWidth, window.innerWidth, window.innerHeight, { align }),
+        computePopoverPosition(rect, desiredWidth, window.innerWidth, window.innerHeight, {
+          align,
+          // Landscape notch: keep popovers clear of the side inset.
+          margin: window.matchMedia("(orientation: landscape) and (pointer: coarse)").matches ? 56 : 8,
+        }),
       );
     };
     place();
@@ -224,6 +229,9 @@ export function RoomControlBar({
   const [microphoneSoundOn, setMicrophoneSoundOn] = useState(soundManager.isMicrophoneEnabled());
   const [remoteMicrophoneSoundOn, setRemoteMicrophoneSoundOn] = useState(soundManager.isRemoteMicrophoneEnabled());
   const [mobileScreenShareWarning, setMobileScreenShareWarning] = useState<string | null>(null);
+  // iOS Safari/PWA + Android Chrome have no getDisplayMedia: explain
+  // instead of offering a dead Share button / quality picker.
+  const [shareSupport] = useState(() => screenShareSupport());
   const audioButtonRef = useRef<HTMLButtonElement | null>(null);
   const qualityButtonRef = useRef<HTMLButtonElement | null>(null);
   const reactionsDesktopRef = useRef<HTMLButtonElement | null>(null);
@@ -272,23 +280,21 @@ export function RoomControlBar({
   };
 
   const handleScreenShareClick = () => {
-    if (!isScreenSharing && !isScreenShareSupported()) {
-      setMobileScreenShareWarning(
-        "Screen sharing is not supported by your mobile browser. You can still talk, view shared screens, and chat!"
-      );
-      setTimeout(() => setMobileScreenShareWarning(null), 4000);
+    if (!isScreenSharing && !shareSupport.supported) {
+      setMobileScreenShareWarning(shareSupport.reason);
+      setTimeout(() => setMobileScreenShareWarning(null), 8000);
       return;
     }
     onToggleScreenShare();
   };
 
   return (
-    <footer className="room-control-dock relative bg-black/95 border-t border-[#2a2a2a] px-3 py-2.5 sm:px-6 sm:py-3 backdrop-blur-md select-none z-30"
+    <footer className="room-control-dock safe-area-footer relative bg-black/95 border-t border-[#2a2a2a] py-2.5 sm:py-3 backdrop-blur-md select-none z-30"
       style={{ paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom, 0px))" }}
     >
       {/* Mobile Screen share warning toast */}
       {mobileScreenShareWarning && (
-        <div role="alert" className="absolute -top-14 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-amber-500/90 text-black font-semibold text-xs shadow-xl animate-in fade-in duration-200 text-center max-w-sm">
+        <div role="alert" className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-amber-500/90 text-black font-semibold text-xs shadow-xl animate-in fade-in duration-200 text-center w-[min(24rem,calc(100vw-2rem))]">
           {mobileScreenShareWarning}
         </div>
       )}
@@ -725,16 +731,17 @@ export function RoomControlBar({
             <button
               onClick={handleScreenShareClick}
               disabled={!isScreenShareAllowed && !isScreenSharing}
-              className={`p-3 rounded-l-2xl transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
+              className={`p-3 ${shareSupport.supported ? "rounded-l-2xl" : "rounded-2xl opacity-60"} transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
                 isScreenSharing
                   ? "bg-brand hover:bg-cyan-300 text-black"
                   : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a]"
               }`}
-              title={!isScreenShareAllowed ? "The host has disabled screen sharing" : isScreenSharing ? "Stop Screen Share" : "Share Screen"}
+              title={!shareSupport.supported && !isScreenSharing ? "Screen sharing unavailable in this browser" : !isScreenShareAllowed ? "The host has disabled screen sharing" : isScreenSharing ? "Stop Screen Share" : "Share Screen"}
               aria-label={!isScreenShareAllowed ? "Screen sharing disabled by host" : isScreenSharing ? "Stop screen share" : "Share screen"}
             >
               <Monitor className="w-5 h-5" />
             </button>
+            {shareSupport.supported && (
             <button
               ref={qualityButtonRef}
               onClick={() => setShowQualityMenu((prev) => !prev)}
@@ -749,6 +756,7 @@ export function RoomControlBar({
             >
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
+            )}
           </div>
 
           {/* Reactions Toggle */}
@@ -927,7 +935,7 @@ export function RoomControlBar({
             aria-label="Close options"
             onClick={() => setShowMobileMore(false)}
           />
-          <section className="relative z-10 w-full max-h-[85dvh] rounded-t-3xl border border-[#292929] border-b-0 bg-[#0e0e0e] flex flex-col overflow-hidden pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-2xl">
+          <section className="relative z-10 w-full max-h-[85dvh] rounded-t-3xl border border-[#292929] border-b-0 bg-[#0e0e0e] flex flex-col overflow-hidden pb-[calc(1.5rem+env(safe-area-inset-bottom))] safe-area-sheet shadow-2xl">
             {/* Header */}
             <div className="h-14 px-4 flex items-center justify-between border-b border-[#222] flex-shrink-0 bg-[#121212]">
               <div className="flex items-center gap-2">
@@ -965,7 +973,7 @@ export function RoomControlBar({
                           Cloud
                         </span>
                       </div>
-                      <p className="text-[11px] text-gray-300 truncate">
+                      <p className={`text-[11px] text-gray-300 ${krispState === "failed" || krispState === "unsupported" ? "leading-snug" : "truncate"}`}>
                         {krispState === "on"
                           ? "Background noise removed"
                           : krispState === "pending"
@@ -973,9 +981,9 @@ export function RoomControlBar({
                           : krispState === "loading"
                           ? "Preparing Krisp AI…"
                           : krispState === "unsupported"
-                          ? "Unsupported on this browser"
+                          ? krispErrorMessage || "Unsupported on this browser — browser noise suppression stays on"
                           : krispState === "failed"
-                          ? "Couldn't start — Retry or turn off below"
+                          ? krispErrorMessage || "Couldn't start — Retry or turn off below"
                           : "Voice isolation & deep noise removal"}
                       </p>
                     </div>
@@ -1056,11 +1064,16 @@ export function RoomControlBar({
                     </div>
                     <div className="min-w-0">
                       <p className="font-semibold text-white text-xs">Screen Sharing</p>
-                      <p className="text-[11px] text-gray-300 truncate">
-                        {isScreenSharing ? "Currently sharing" : "Share screen or browser tab"}
+                      <p className={`text-[11px] text-gray-300 ${shareSupport.supported ? "truncate" : "leading-snug"}`}>
+                        {isScreenSharing
+                          ? "Currently sharing"
+                          : shareSupport.supported
+                            ? "Share screen or browser tab"
+                            : shareSupport.reason}
                       </p>
                     </div>
                   </div>
+                  {(shareSupport.supported || isScreenSharing) && (
                   <button
                     onClick={() => {
                       setShowMobileMore(false);
@@ -1075,10 +1088,13 @@ export function RoomControlBar({
                   >
                     {isScreenSharing ? "Stop" : "Share"}
                   </button>
+                  )}
                 </div>
               </div>
 
-              {/* Share quality (same picker as desktop) */}
+              {/* Share quality (same picker as desktop; hidden where
+                  screen capture itself is unavailable) */}
+              {shareSupport.supported && (
               <div className="rounded-2xl border border-[#262626] bg-black p-3">
                 <ShareQualityPicker
                   qualityMode={qualityMode}
@@ -1086,6 +1102,7 @@ export function RoomControlBar({
                   onChangeQualityMode={onChangeQualityMode}
                 />
               </div>
+              )}
 
               {/* Utilities & Controls */}
               <div className="space-y-2.5">

@@ -121,7 +121,7 @@ export default function RoomPage({
     return (
       <AnimatedBackground
         variant="subtle"
-        className="min-h-screen flex flex-col items-center justify-center p-6 text-white"
+        className="min-h-[100dvh] flex flex-col items-center justify-center safe-area-page text-white"
       >
         <div className="flex flex-col items-center gap-4 text-center" role="alert">
           <p className="text-sm font-semibold text-gray-200">{error}</p>
@@ -148,7 +148,7 @@ export default function RoomPage({
     return (
       <AnimatedBackground
         variant="subtle"
-        className="min-h-screen flex flex-col items-center justify-center p-6 text-white"
+        className="min-h-[100dvh] flex flex-col items-center justify-center safe-area-page text-white"
       >
         <div className="flex flex-col items-center gap-3" role="status">
           <Loader2 className="w-8 h-8 text-brand animate-spin" />

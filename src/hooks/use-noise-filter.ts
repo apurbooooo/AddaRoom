@@ -4,8 +4,10 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import type { LocalAudioTrack, Room } from "livekit-client";
 import { Track } from "livekit-client";
 import type { KrispNoiseFilterProcessor } from "@livekit/krisp-noise-filter";
+import { isIOSDevice, isSafariBrowser } from "@/lib/mobile-support";
 import {
   isUsableKrispMicTrack,
+  krispErrorDetail,
   krispProcessorOptions,
   krispToggleAction,
   loadKrispPreference,
@@ -41,9 +43,40 @@ async function loadKrispProcessor(): Promise<KrispNoiseFilterProcessor> {
     throw new Error("KRISP_UNSUPPORTED");
   }
   cachedProcessor = KrispNoiseFilter(
-    krispProcessorOptions(typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined),
+    krispProcessorOptions(
+      typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined,
+      { isIOS: isIOSDevice(), isSafari: isSafariBrowser() },
+    ),
   );
   return cachedProcessor;
+}
+
+/** Drop a failed/poisoned processor so Retry constructs a fresh one. */
+async function destroyCachedKrispProcessor(): Promise<void> {
+  const proc = cachedProcessor;
+  cachedProcessor = null;
+  if (proc) {
+    try { await proc.destroy(); } catch { /* already broken */ }
+  }
+}
+
+let sharedAudioContext: AudioContext | null = null;
+/**
+ * iOS Safari keeps AudioContexts suspended until a user gesture.
+ * Krisp's worklet graph inherits that, so resume (creating if needed)
+ * inside the toggle/unmute gesture chain before attaching.
+ */
+async function resumeAudioContext(): Promise<void> {
+  try {
+    const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    if (!sharedAudioContext || sharedAudioContext.state === "closed") {
+      sharedAudioContext = new Ctor();
+    }
+    if (sharedAudioContext.state === "suspended") {
+      await sharedAudioContext.resume();
+    }
+  } catch { /* best effort — processor init will surface real errors */ }
 }
 
 const STORAGE_KEY_NR = "addaroom_noise_filter";
@@ -189,6 +222,14 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
   const preloadKrisp = useCallback(() => {
     if (!isKrispDynamicallySupported()) return;
+    if (isIOSDevice()) {
+      // iOS: warm only the JS module. Constructing the processor
+      // (AudioWorklet/WASM) before a user gesture can leave it in a
+      // suspended/broken state that the real enable then inherits —
+      // construction is deferred to the toggle/unmute gesture.
+      loadKrispModule().catch(() => { setKrispPreloadFailed(true); });
+      return;
+    }
     // Fire-and-forget warm-up. A preload failure is a soft note only —
     // it must never push a muted mic into the hard error state; the
     // real enable on unmute retries the load.
@@ -208,6 +249,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (!shouldIdlePreloadKrisp({
       supported: isKrispSupported,
+      isIOS: isIOSDevice(),
       saveData: connection?.saveData,
       effectiveType: connection?.effectiveType,
       preferenceOn: krispRequestedRef.current,
@@ -301,9 +343,12 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       setKrispErrorMessage(null);
 
       if (!isKrispDynamicallySupported()) {
+        setKrispRequested(false);
         setKrispState("unsupported");
         setKrispErrorMessage(
-          "Krisp AI cancellation is not supported on this browser (requires Safari 17.4+ or a modern browser with AudioWorklet)."
+          isIOSDevice()
+            ? "Krisp AI isn't supported on this iPhone/iPad browser — browser noise suppression stays on."
+            : "Krisp AI cancellation is not supported on this browser (requires Safari 17.4+ or a modern browser with AudioWorklet)."
         );
         return false;
       }
@@ -322,6 +367,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       setKrispState("loading");
 
       try {
+        await resumeAudioContext();
         const processor = await loadKrispProcessor();
         processorRef.current = processor;
         if (generation !== krispGenerationRef.current) return false; // cancelled while loading
@@ -355,20 +401,31 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
           return false;
         }
         console.warn("[useNoiseFilter] Krisp activation failed:", err);
-        // Mic keeps working with basic browser NR; preference stays on so
-        // the toggle reads Retry and a later unmute/retry can succeed.
+        // Mic keeps working with basic browser NR. Destroy the failed
+        // processor so Retry constructs a fresh one instead of
+        // re-attaching the same broken instance.
         try {
           if (targetTrack.getProcessor()) {
             await targetTrack.stopProcessor();
           }
         } catch {}
+        processorRef.current = null;
+        await destroyCachedKrispProcessor();
         if (err?.message === "KRISP_UNSUPPORTED") {
+          // Genuinely unsupported (e.g. older iOS Safari): say so
+          // honestly and clear the saved preference so it doesn't
+          // auto-retry (and re-fail) on every join/unmute.
+          setKrispRequested(false);
           setKrispState("unsupported");
-          setKrispErrorMessage("Krisp is not supported on this browser according to LiveKit SDK.");
+          setKrispErrorMessage(
+            isIOSDevice()
+              ? "Krisp AI isn't supported on this iPhone/iPad browser — browser noise suppression stays on."
+              : "Krisp is not supported on this browser according to LiveKit SDK."
+          );
         } else {
           setKrispState("failed");
           setKrispErrorMessage(
-            "Krisp couldn't start — your mic still works with browser noise reduction. Tap Retry to try again."
+            `Krisp couldn't start — your mic still works with browser noise reduction. Tap Retry to try again. (${krispErrorDetail(err)})`
           );
         }
         return false;
