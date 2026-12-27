@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { CreateRoomModal } from "@/components/create-room-modal";
+import { QrScanner } from "@/components/qr-scanner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import {
@@ -15,6 +16,7 @@ import {
   Mic2,
   MonitorUp,
   Play,
+  QrCode,
   ShieldCheck,
   Sparkles,
   Users,
@@ -49,6 +51,7 @@ export default function LandingPage() {
   const [joinCode, setJoinCode] = useState("");
   const [isJoinCodeOpen, setIsJoinCodeOpen] = useState(false);
   const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
   const codeModal = useModalDialog(isJoinCodeOpen, () => setIsJoinCodeOpen(false));
   const demoRef = useRef<HTMLDivElement>(null);
 
@@ -160,7 +163,8 @@ export default function LandingPage() {
       <footer className="site-footer"><BrandLogo size="sm" /><span>Open-source under MIT. Made for small circles.</span><span className="hidden sm:inline">Powered by LiveKit &amp; Next.js</span></footer>
 
       <CreateRoomModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
-      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="e.g. a1b2c-d3e4f" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form></div></div>}
+      {isScannerOpen && <QrScanner onClose={() => setIsScannerOpen(false)} onCode={(code) => { setIsScannerOpen(false); setIsJoinCodeOpen(false); router.push(`/join/${encodeURIComponent(code)}`); }} />}
+      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="e.g. a1b2c-d3e4f" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form><div className="code-modal__divider"><span>or</span></div><button className="button button--ghost button--large code-modal__scan" type="button" onClick={() => setIsScannerOpen(true)}><QrCode className="h-4 w-4" /> Scan QR code</button></div></div>}
     </AnimatedBackground>
   );
 }
