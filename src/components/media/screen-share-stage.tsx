@@ -93,6 +93,7 @@ export function ScreenShareStage({
     const [showOptions, setShowOptions] = useState(false);
     const [viewingOptions, setViewingOptions] = useState<ViewingOptions>(() => loadViewingOptions());
     const [zoom, setZoom] = useState<{ scale: number; x: number; y: number }>({ scale: 1, x: 0, y: 0 });
+    const [zoomBadgeVisible, setZoomBadgeVisible] = useState(false);
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
     const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -282,6 +283,15 @@ export function ScreenShareStage({
     useEffect(() => () => { if (!isLocal) onZoomPresence?.(false, 1); }, [isLocal, onZoomPresence]);
 
     const resetZoom = () => setZoom({ scale: 1, x: 0, y: 0 });
+
+    // Zoom badge auto-hides shortly after the last zoom/pan change so it
+    // never sits over the movie; any new gesture brings it back.
+    useEffect(() => {
+        if (!zoomedIn) { setZoomBadgeVisible(false); return; }
+        setZoomBadgeVisible(true);
+        const timer = setTimeout(() => setZoomBadgeVisible(false), 2500);
+        return () => clearTimeout(timer);
+    }, [zoom, zoomedIn]);
 
     // Pinch zoom + pan + double-tap on the stage video; ctrl-wheel zoom
     // on desktop. Transform-only, so the stream itself is untouched.
@@ -708,7 +718,7 @@ export function ScreenShareStage({
                     Only the first screen share is shown. Also sharing: {additionalSharerNames.join(", ")}.
                 </p>
             )}
-            {!isLocal && zoomedIn && (
+            {!isLocal && zoomedIn && zoomBadgeVisible && (
                 <div className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
                     <Search className="h-3.5 w-3.5 text-brand" aria-hidden />
                     {Math.round(zoom.scale * 100)}%
