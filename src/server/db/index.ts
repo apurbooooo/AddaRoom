@@ -1,6 +1,6 @@
 import { IRoomStore, MemoryRoomStore } from "./room-store";
 import { PostgresRoomStore } from "./postgres-store";
-import { withDatabaseDeadline } from "./postgres-options";
+import { runStoreOperationWithDeadline } from "./postgres-options";
 
 // Global singleton pattern to survive Next.js fast-refresh during dev
 declare global {
@@ -31,8 +31,10 @@ function getRoomStore(): IRoomStore {
 }
 
 // Every async Postgres operation is deadline-bounded; on timeout the
-// store/pool is recycled so a wedged max:1 connection cannot poison this
-// instance for later requests (2026-12-27 stall: 300s platform timeouts).
+// store is retired (fresh pool for later requests) and the old pool is
+// disposed only after its in-flight operations settle, so a wedged max:1
+// connection cannot poison this instance and concurrent requests sharing
+// the pool are not killed (2026-12-27 stall + CONNECTION_DESTROYED).
 export const roomStore: IRoomStore = new Proxy({} as IRoomStore, {
   get(_target, property) {
     const store = getRoomStore();
@@ -41,15 +43,15 @@ export const roomStore: IRoomStore = new Proxy({} as IRoomStore, {
     const method = value.bind(store) as (...args: unknown[]) => unknown;
     if (!(store instanceof PostgresRoomStore)) return method;
     return (...args: unknown[]) =>
-      withDatabaseDeadline(
-        async () => method(...args),
-        undefined,
+      runStoreOperationWithDeadline(
+        store,
+        () => store.dispose(),
         () => {
           if (globalThis.__adda_room_store === store) {
             globalThis.__adda_room_store = undefined;
           }
-          store.dispose();
         },
+        async () => method(...args),
       );
   },
 });

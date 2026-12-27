@@ -1,7 +1,11 @@
 import postgres from "postgres";
 import { generateSecureId } from "@/lib/crypto";
 import { extractYouTubeVideoId, parseSoundCloudUrl, parseSpotifyUrl, validateDirectMediaUrl } from "@/lib/media-source-validation";
-import { postgresClientOptions, TRANSACTION_TIMEOUTS_SQL, withDatabaseDeadline } from "./postgres-options";
+import {
+  applyTransactionTimeouts,
+  postgresClientOptions,
+  runStoreOperationWithDeadline,
+} from "./postgres-options";
 
 export type QueueSourceType = "youtube" | "spotify" | "soundcloud" | "direct";
 export type PlaybackState = "playing" | "paused";
@@ -313,7 +317,7 @@ export class MediaQueueStore {
     const sourceUrl = validateSource(input.sourceType, input.sourceUrl);
     const sql = this.sql;
     return sql.begin(async (tx) => {
-      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
+      await applyTransactionTimeouts((statement) => tx.unsafe(statement));
       await tx`SELECT pg_advisory_xact_lock(hashtext(${input.roomCode}))`;
       const [count] = await tx`
         SELECT count(*)::int AS count, COALESCE(MAX(position), -1) + 1 AS position
@@ -348,7 +352,7 @@ export class MediaQueueStore {
     await this.ensureSchema();
     const sql = this.sql;
     await sql.begin(async (tx) => {
-      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
+      await applyTransactionTimeouts((statement) => tx.unsafe(statement));
       const [item] = await tx`
         SELECT id FROM media_queue_items WHERE room_code = ${roomCode} AND id = ${itemId} FOR UPDATE`;
       if (!item) throw new QueueItemNotFoundError();
@@ -375,7 +379,7 @@ export class MediaQueueStore {
     const sql = this.sql;
     const now = new Date();
     return sql.begin(async (tx) => {
-      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
+      await applyTransactionTimeouts((statement) => tx.unsafe(statement));
       const [current] = await tx`
         SELECT version, playback_rate FROM media_playback_states
         WHERE room_code = ${input.roomCode} FOR UPDATE`;
@@ -431,8 +435,9 @@ function getMediaQueueStore(): MediaQueueStore {
 
 // Lazy proxy (like roomStore) so importing this module during build does
 // not construct a pool or throw on missing production config. Every async
-// operation is deadline-bounded; on timeout the pool is recycled so a
-// wedged connection cannot block later requests on this instance.
+// operation is deadline-bounded; on timeout the store is retired (fresh
+// pool for later requests) and the old pool disposed only after its
+// in-flight operations settle, so concurrent requests are not killed.
 export const mediaQueueStore: MediaQueueStore = new Proxy({} as MediaQueueStore, {
   get(_target, property) {
     const store = getMediaQueueStore();
@@ -441,15 +446,15 @@ export const mediaQueueStore: MediaQueueStore = new Proxy({} as MediaQueueStore,
     const method = value.bind(store) as (...args: unknown[]) => unknown;
     if (!store.usesPostgres) return method;
     return (...args: unknown[]) =>
-      withDatabaseDeadline(
-        async () => method(...args),
-        undefined,
+      runStoreOperationWithDeadline(
+        store,
+        () => store.dispose(),
         () => {
           if (globalThis.__adda_media_queue_store === store) {
             globalThis.__adda_media_queue_store = undefined;
           }
-          store.dispose();
         },
+        async () => method(...args),
       );
   },
 });

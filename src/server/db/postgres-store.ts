@@ -20,7 +20,10 @@ import {
 import { RoomModel, ParticipantModel, RoomCapacity, RoomStatus } from "@/types";
 import { generateSecureId, hashSessionSecret, verifySessionSecret } from "@/lib/crypto";
 import { DEFAULT_AVATAR_ID } from "@/lib/avatar-catalog";
-import { postgresClientOptions, TRANSACTION_TIMEOUTS_SQL } from "./postgres-options";
+import {
+  applyTransactionTimeouts as applySharedTransactionTimeouts,
+  postgresClientOptions,
+} from "./postgres-options";
 import bcrypt from "bcryptjs";
 
 function isUniqueViolation(err: unknown): boolean {
@@ -43,11 +46,17 @@ export class PostgresRoomStore implements IRoomStore {
     void this.client.end({ timeout: 1 }).catch(() => {});
   }
 
-  /** Bound every statement/lock wait inside a transaction (pooler-safe). */
+  /**
+   * Bound every statement/lock wait inside a transaction (pooler-safe):
+   * two separate single-parameter SET LOCAL statements, executed
+   * sequentially — never one combined statement (see postgres-options).
+   */
   private async applyTransactionTimeouts(tx: {
     execute: (query: never) => Promise<unknown>;
   }): Promise<void> {
-    await tx.execute(sql.raw(TRANSACTION_TIMEOUTS_SQL) as never);
+    await applySharedTransactionTimeouts((statement) =>
+      tx.execute(sql.raw(statement) as never),
+    );
   }
 
   /**
