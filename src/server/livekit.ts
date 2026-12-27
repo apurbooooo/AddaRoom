@@ -263,7 +263,8 @@ export async function setLiveKitParticipantHostPermissions(
 
 /** Minimal ingress-client surface, so tests can inject a fake. */
 export interface MovieIngressClient {
-  listIngress(opts: { roomName: string }): Promise<IngressInfo[]>;
+  /** No roomName lists every ingress in the project (for stale pruning). */
+  listIngress(opts?: { roomName?: string }): Promise<IngressInfo[]>;
   createIngress(inputType: IngressInput, opts: CreateIngressOptions): Promise<IngressInfo>;
   deleteIngress(ingressId: string): Promise<IngressInfo>;
 }
@@ -356,31 +357,162 @@ export interface MovieIngressCreated {
   streamKey: string;
 }
 
+// IngressState.Status: 0 inactive, 1 buffering, 2 publishing, 3 error, 4 complete.
+const INGRESS_BUFFERING = 1;
+const INGRESS_PUBLISHING = 2;
+const INGRESS_ERROR = 3;
+const INGRESS_COMPLETE = 4;
+/** Waiting (inactive) ingresses older than this are orphans, safe to prune. */
+const STALE_INGRESS_AGE_MS = 10 * 60 * 1000;
+/**
+ * LiveKit Cloud caps total ingress objects per project (small limit).
+ * When the project holds at least this many, prune oldest inactive ones
+ * even if young, so a new movie can still start.
+ */
+const INGRESS_SOFT_LIMIT = 8;
+
+function isMovieIngress(ingress: IngressInfo): boolean {
+  return (
+    ingress.participantIdentity === MOVIE_PARTICIPANT_IDENTITY ||
+    ingress.name?.startsWith("addaroom-movie-")
+  );
+}
+
+function isActivelyStreaming(ingress: IngressInfo): boolean {
+  const status = ingress.state?.status;
+  return status === INGRESS_BUFFERING || status === INGRESS_PUBLISHING;
+}
+
+/** Last-activity time in ms from ingress state timestamps, or null. */
+function ingressLastActivityMs(ingress: IngressInfo): number | null {
+  const state = ingress.state;
+  if (!state) return null;
+  const raw = state.updatedAt || state.endedAt || state.startedAt;
+  if (!raw) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  // LiveKit timestamps are seconds; tolerate milliseconds too.
+  return value > 1e12 ? value : value * 1000;
+}
+
+/**
+ * Delete orphaned movie ingresses so the project's total-ingress limit
+ * doesn't block new movies. Orphans accumulate when rooms end or dialogs
+ * close without cleanup. Rules:
+ * - This room's own ingresses always go (replacement revokes the old key).
+ * - Other rooms: never touch an actively streaming (buffering/publishing)
+ *   ingress, and never touch ingresses that aren't ours.
+ * - Error/complete ingresses are dead — delete at any age.
+ * - Inactive (waiting) ingresses delete only when stale (>10 min), unless
+ *   `aggressive` (after a limit-exceeded error) or the project is at the
+ *   soft limit, in which case oldest inactive go first.
+ * Best-effort: a failed delete is logged and skipped, never thrown.
+ * Returns how many were deleted. Never logs stream keys.
+ */
+export async function pruneStaleMovieIngresses(
+  roomCode: string,
+  client: MovieIngressClient,
+  options: { aggressive?: boolean; now?: number } = {},
+): Promise<number> {
+  const now = options.now ?? Date.now();
+  const all = await client.listIngress();
+  const own = all.filter((ingress) => ingress.roomName === roomCode);
+  const others = all.filter(
+    (ingress) => ingress.roomName !== roomCode && isMovieIngress(ingress) && !isActivelyStreaming(ingress),
+  );
+
+  const dead = others.filter(
+    (ingress) => ingress.state?.status === INGRESS_ERROR || ingress.state?.status === INGRESS_COMPLETE,
+  );
+  const waiting = others
+    .filter((ingress) => !dead.includes(ingress))
+    .sort((a, b) => (ingressLastActivityMs(a) ?? 0) - (ingressLastActivityMs(b) ?? 0));
+  const staleWaiting = waiting.filter((ingress) => {
+    const last = ingressLastActivityMs(ingress);
+    return last !== null && now - last > STALE_INGRESS_AGE_MS;
+  });
+
+  const toDelete = new Map<string, IngressInfo>();
+  for (const ingress of [...own, ...dead, ...staleWaiting]) {
+    if (ingress.ingressId) toDelete.set(ingress.ingressId, ingress);
+  }
+
+  if (options.aggressive) {
+    for (const ingress of waiting) {
+      if (ingress.ingressId) toDelete.set(ingress.ingressId, ingress);
+    }
+  } else if (all.length - toDelete.size >= INGRESS_SOFT_LIMIT) {
+    // Near the project limit: sacrifice oldest waiting ingresses (they may
+    // belong to rooms whose host never started ffmpeg) until under it.
+    let remaining = all.length - toDelete.size;
+    for (const ingress of waiting) {
+      if (remaining < INGRESS_SOFT_LIMIT) break;
+      if (!ingress.ingressId || toDelete.has(ingress.ingressId)) continue;
+      toDelete.set(ingress.ingressId, ingress);
+      remaining -= 1;
+    }
+  }
+
+  let deleted = 0;
+  for (const ingress of toDelete.values()) {
+    try {
+      await client.deleteIngress(ingress.ingressId);
+      deleted += 1;
+    } catch (err) {
+      console.warn(
+        "[movie-stream] stale ingress delete failed:",
+        err instanceof Error ? err.message : "unknown error",
+      );
+    }
+  }
+  if (deleted > 0) {
+    console.info(`[movie-stream] pruned ${deleted} stale ingress(es) before create`);
+  }
+  return deleted;
+}
+
+function isIngressLimitError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /ingress.*limit|limit exceeded/i.test(message);
+}
+
 /**
  * Create the room's movie ingress, deleting any existing ingress for the
- * room first (one movie at a time; also revokes any previously issued key).
+ * room first (one movie at a time; also revokes any previously issued key)
+ * and pruning orphaned ingresses from other rooms so the project-wide
+ * ingress limit doesn't block creation. On a limit-exceeded error, prunes
+ * aggressively and retries once.
  */
 export async function createMovieIngress(
   roomCode: string,
   client: MovieIngressClient = getIngressClient(),
 ): Promise<MovieIngressCreated> {
-  const existing = await client.listIngress({ roomName: roomCode });
-  for (const ingress of existing) {
-    if (ingress.ingressId) await client.deleteIngress(ingress.ingressId);
-  }
+  await pruneStaleMovieIngresses(roomCode, client);
+
+  const attempt = async (): Promise<IngressInfo> => {
+    try {
+      return await client.createIngress(IngressInput.RTMP_INPUT, buildMovieIngressOptions(roomCode));
+    } catch (err) {
+      // Some LiveKit deployments reject custom encoding options; the preset
+      // (1080p30 high-motion, 3 layers, stereo) is the supported fallback.
+      // Only retry on argument-style rejections, not auth/enablement errors.
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/invalid|argument|unsupported|encoding/i.test(message)) throw err;
+      return client.createIngress(
+        IngressInput.RTMP_INPUT,
+        buildMovieIngressPresetOptions(roomCode),
+      );
+    }
+  };
+
   let info: IngressInfo;
   try {
-    info = await client.createIngress(IngressInput.RTMP_INPUT, buildMovieIngressOptions(roomCode));
+    info = await attempt();
   } catch (err) {
-    // Some LiveKit deployments reject custom encoding options; the preset
-    // (1080p30 high-motion, 3 layers, stereo) is the supported fallback.
-    // Only retry on argument-style rejections, not auth/enablement errors.
-    const message = err instanceof Error ? err.message : String(err);
-    if (!/invalid|argument|unsupported|encoding/i.test(message)) throw err;
-    info = await client.createIngress(
-      IngressInput.RTMP_INPUT,
-      buildMovieIngressPresetOptions(roomCode),
-    );
+    if (!isIngressLimitError(err)) throw err;
+    console.warn("[movie-stream] ingress limit hit; pruning aggressively and retrying");
+    await pruneStaleMovieIngresses(roomCode, client, { aggressive: true });
+    info = await attempt();
   }
   return { ingressId: info.ingressId, rtmpUrl: info.url, streamKey: info.streamKey };
 }
@@ -444,6 +576,14 @@ export function describeIngressError(err: unknown): { code: string; message: str
       code: "INGRESS_NOT_ENABLED",
       message:
         "Movie streaming isn't enabled on this LiveKit project yet. Enable Ingress in the LiveKit Cloud project settings, then try again. Screen sharing a VLC window still works meanwhile.",
+      status: 503,
+    };
+  }
+  if (/ingress.*limit|limit exceeded/i.test(raw)) {
+    return {
+      code: "INGRESS_LIMIT",
+      message:
+        "Too many leftover movie streams were using up the streaming slots — they have been cleaned up. Please try creating the stream again.",
       status: 503,
     };
   }

@@ -6,12 +6,15 @@ import {
   deleteMovieIngress,
   describeIngressError,
   getMovieIngressStatus,
+  pruneStaleMovieIngresses,
   type MovieIngressClient,
 } from "@/server/livekit";
 
 function fakeIngress(partial: Record<string, unknown>): IngressInfo {
   return {
     ingressId: "IN_1",
+    name: "addaroom-movie-abcde-fghjk",
+    roomName: "abcde-fghjk",
     participantIdentity: "addaroom-movie",
     url: "rtmps://ingress.example.test/x",
     streamKey: "secret-key",
@@ -29,7 +32,9 @@ function fakeClient(existing: IngressInfo[]): MovieIngressClient & {
   return {
     deleted,
     created,
-    listIngress: vi.fn(async () => existing),
+    listIngress: vi.fn(async (opts?: { roomName?: string }) =>
+      opts?.roomName ? existing.filter((ingress) => ingress.roomName === opts.roomName) : existing,
+    ),
     deleteIngress: vi.fn(async (id: string) => {
       deleted.push(id);
       return fakeIngress({ ingressId: id });
@@ -91,6 +96,45 @@ describe("createMovieIngress", () => {
     expect(calls).toBe(2);
   });
 
+  it("prunes stale/dead orphan ingresses but preserves active and young waiting ones", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const client = fakeClient([
+      // Own room: always replaced.
+      fakeIngress({ ingressId: "IN_own" }),
+      // Other room, error state: dead, pruned at any age.
+      fakeIngress({ ingressId: "IN_error", roomName: "other-room", state: { status: 3, updatedAt: BigInt(nowSec) } }),
+      // Other room, inactive for an hour: orphan, pruned.
+      fakeIngress({ ingressId: "IN_stale", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 3600) } }),
+      // Other room, actively publishing: never touched.
+      fakeIngress({ ingressId: "IN_live", roomName: "other-room", state: { status: 2, updatedAt: BigInt(nowSec - 7200) } }),
+      // Other room, just created and waiting for ffmpeg: kept.
+      fakeIngress({ ingressId: "IN_young", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 60) } }),
+      // Not ours: never touched.
+      fakeIngress({ ingressId: "IN_foreign", roomName: "other-room", name: "someone-else", participantIdentity: "other", state: { status: 4, updatedAt: BigInt(nowSec - 7200) } }),
+    ]);
+    await createMovieIngress("abcde-fghjk", client);
+    expect(client.deleted.sort()).toEqual(["IN_error", "IN_own", "IN_stale"]);
+  });
+
+  it("prunes aggressively and retries once on ingress limit exceeded", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const client = fakeClient([
+      fakeIngress({ ingressId: "IN_young", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 60) } }),
+      fakeIngress({ ingressId: "IN_live", roomName: "other-room", state: { status: 2, updatedAt: BigInt(nowSec - 60) } }),
+    ]);
+    let calls = 0;
+    client.createIngress = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("total ingress object limit exceeded, delete an existing ingress first");
+      return fakeIngress({});
+    }) as MovieIngressClient["createIngress"];
+    const created = await createMovieIngress("abcde-fghjk", client);
+    expect(calls).toBe(2);
+    expect(created.ingressId).toBe("IN_1");
+    // Young waiting orphan sacrificed on retry; live stream preserved.
+    expect(client.deleted).toEqual(["IN_young"]);
+  });
+
   it("does not retry auth/enablement errors", async () => {
     const client = fakeClient([]);
     client.createIngress = vi.fn(async () => {
@@ -120,7 +164,33 @@ describe("deleteMovieIngress / status", () => {
   });
 });
 
+describe("pruneStaleMovieIngresses", () => {
+  it("sacrifices oldest waiting ingresses when at the soft limit", async () => {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const waiting = Array.from({ length: 9 }, (_, i) =>
+      fakeIngress({
+        ingressId: `IN_wait_${i}`,
+        roomName: `room-${i}`,
+        state: { status: 0, updatedAt: BigInt(nowSec - (9 - i) * 30) },
+      }),
+    );
+    const client = fakeClient(waiting);
+    const deleted = await pruneStaleMovieIngresses("abcde-fghjk", client, { now });
+    expect(deleted).toBe(2); // 9 -> 7, under the soft limit of 8
+    expect(client.deleted).toEqual(["IN_wait_0", "IN_wait_1"]); // oldest first
+  });
+});
+
 describe("describeIngressError", () => {
+  it("explains the ingress limit specifically", () => {
+    const described = describeIngressError(
+      new Error("total ingress object limit exceeded, delete an existing ingress first"),
+    );
+    expect(described.code).toBe("INGRESS_LIMIT");
+    expect(described.message).toContain("cleaned up");
+  });
+
   it("explains ingress not being enabled", () => {
     const described = describeIngressError(new Error("ingress not enabled"));
     expect(described.code).toBe("INGRESS_NOT_ENABLED");
