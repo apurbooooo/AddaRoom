@@ -24,6 +24,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
   const [avatar, setAvatar] = useState<string>(() => getSavedAvatarId() || DEFAULT_AVATAR_ID);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title?: string; hostName?: string }>({});
   const [showPreview, setShowPreview] = useState(false);
   const submittingRef = useRef(false);
   const modal = useModalDialog(isOpen && !showPreview, onClose);
@@ -32,12 +33,13 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) {
-      setError("Please give your room a title.");
-      return;
-    }
-    if (!hostName.trim()) {
-      setError("Please enter your display name.");
+    const errors: { title?: string; hostName?: string } = {};
+    if (!title.trim()) errors.title = "Room title is required.";
+    if (!hostName.trim()) errors.hostName = "Display name is required.";
+    setFieldErrors(errors);
+    if (errors.title || errors.hostName) {
+      setError(null);
+      document.getElementById(errors.title ? "create-room-title" : "create-room-name")?.focus();
       return;
     }
     saveDisplayName(hostName);
@@ -110,7 +112,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
           </div>
         )}
 
-        <form onSubmit={handleCreate} className="space-y-4 mt-4">
+        <form onSubmit={handleCreate} noValidate className="space-y-4 mt-4">
           {/* Room Title */}
           <div>
             <label htmlFor="create-room-title" className="block text-xs font-semibold text-gray-300 mb-1.5">
@@ -121,13 +123,23 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
               data-autofocus
               autoComplete="off"
               type="text"
-              required
+              aria-required="true"
+              aria-invalid={fieldErrors.title ? true : undefined}
+              aria-describedby={fieldErrors.title ? "create-room-title-error" : undefined}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setFieldErrors((previous) => ({ ...previous, title: undefined }));
+              }}
               placeholder="e.g. Movie Watch Party, Studio Hangout..."
               maxLength={60}
               className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
             />
+            {fieldErrors.title && (
+              <p id="create-room-title-error" role="alert" className="mt-1.5 text-xs text-rose-300">
+                {fieldErrors.title}
+              </p>
+            )}
           </div>
 
           {/* Host Name & Avatar */}
@@ -140,9 +152,14 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
                 id="create-room-name"
                 autoComplete="nickname"
                 type="text"
-                required
+                aria-required="true"
+                aria-invalid={fieldErrors.hostName ? true : undefined}
+                aria-describedby={fieldErrors.hostName ? "create-room-name-error" : undefined}
                 value={hostName}
-                onChange={(e) => setHostName(e.target.value)}
+                onChange={(e) => {
+                  setHostName(e.target.value);
+                  setFieldErrors((previous) => ({ ...previous, hostName: undefined }));
+                }}
                 placeholder="What should friends call you?"
                 maxLength={30}
                 className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
@@ -151,6 +168,11 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
                 <AvatarPortrait avatarId={avatar} size={44} className="border border-[#2a2a2a]" />
               </div>
             </div>
+            {fieldErrors.hostName && (
+              <p id="create-room-name-error" role="alert" className="mt-1.5 text-xs text-rose-300">
+                {fieldErrors.hostName}
+              </p>
+            )}
           </div>
 
           {/* User-Selectable Avatar Gallery */}

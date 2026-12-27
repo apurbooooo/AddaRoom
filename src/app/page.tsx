@@ -65,7 +65,7 @@ export default function LandingPage() {
     event.preventDefault();
     const clean = joinCode.trim().toLowerCase().replace(/[\s–—]+/g, "-");
     if (!/^[a-z0-9]{5}-[a-z0-9]{5}$/.test(clean)) {
-      setJoinCodeError("Room codes look like abcde-fghij — five characters, a hyphen, then five more.");
+      setJoinCodeError("Room codes look like a1b2c-d3e4f — five letters or digits, a hyphen, then five more.");
       return;
     }
     setJoinCodeError(null);
@@ -117,7 +117,7 @@ export default function LandingPage() {
             <div className="demo-window">
               <div className="demo-window__topbar">
                 <div className="demo-window__dots"><i /><i /><i /></div>
-                <div className="demo-window__crumb"><span className="signal-pulse" /> Our Adda <span className="demo-window__code">abcde-fghij</span></div>
+                <div className="demo-window__crumb"><span className="signal-pulse" /> Our Adda <span className="demo-window__code">a1b2c-d3e4f</span></div>
                 <div className="demo-window__live"><Wifi className="h-3 w-3" /> LIVE</div>
               </div>
               <div className="demo-window__body">
@@ -160,7 +160,7 @@ export default function LandingPage() {
       <footer className="site-footer"><BrandLogo size="sm" /><span>Open-source under MIT. Made for small circles.</span><span className="hidden sm:inline">Powered by LiveKit &amp; Next.js</span></footer>
 
       <CreateRoomModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
-      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="abcde-fghij" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form></div></div>}
+      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="e.g. a1b2c-d3e4f" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form></div></div>}
     </AnimatedBackground>
   );
 }

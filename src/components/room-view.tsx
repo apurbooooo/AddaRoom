@@ -82,6 +82,8 @@ interface RoomToast {
   id: string;
   kind: "success" | "error" | "info";
   text: string;
+  /** Toasts sharing a key replace each other instead of stacking. */
+  key?: string;
 }
 
 type ExitKind = "kicked" | "ended" | "duplicate";
@@ -266,9 +268,24 @@ export function RoomView({
   const [toasts, setToasts] = useState<RoomToast[]>([]);
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const pushToast = useCallback((kind: RoomToast["kind"], text: string) => {
+  const pushToast = useCallback((kind: RoomToast["kind"], text: string, key?: string) => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((previous) => [...previous.slice(-3), { id, kind, text }]);
+    setToasts((previous) => {
+      // A newer toast with the same key replaces the older one (and its
+      // timer), so e.g. a host-action error never sits next to the stale
+      // success toast from the previous action.
+      const kept = key ? previous.filter((toast) => toast.key !== key) : previous;
+      if (key) {
+        for (const toast of previous) {
+          if (toast.key === key) {
+            const timer = toastTimers.current.get(toast.id);
+            if (timer) clearTimeout(timer);
+            toastTimers.current.delete(toast.id);
+          }
+        }
+      }
+      return [...kept.slice(-3), { id, kind, text, key }];
+    });
     const timer = setTimeout(() => {
       toastTimers.current.delete(id);
       setToasts((previous) => previous.filter((toast) => toast.id !== id));
@@ -307,6 +324,19 @@ export function RoomView({
   // Mic permission / error state
   const [micError, setMicError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+
+  // Device error banners auto-dismiss; a newer error of the same type
+  // replaces the old one (single state slot) and restarts the timer.
+  useEffect(() => {
+    if (!micError) return;
+    const timer = setTimeout(() => setMicError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [micError]);
+  useEffect(() => {
+    if (!cameraError) return;
+    const timer = setTimeout(() => setCameraError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [cameraError]);
 
   // Participants state
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
@@ -423,10 +453,16 @@ export function RoomView({
   // hasPassword,participantCount,createdAt,...}. The roster is derived from
   // LiveKit presence; a legacy `participants` array is used only as a merge
   // source for permissions when present.
+  const fetchRoomInfoSeqRef = useRef(0);
   const fetchRoomInfo = useCallback(async () => {
+    // Only the most recent fetch may apply its result; a slower earlier
+    // response must not overwrite fresher state (e.g. lock status set from
+    // a host action's own response).
+    const seq = ++fetchRoomInfoSeqRef.current;
     try {
       const res = await fetch(`/api/rooms/${encodedRoomCode}`, { cache: "no-store" });
       const data = await res.json().catch(() => null);
+      if (seq !== fetchRoomInfoSeqRef.current) return null;
       if (!res.ok) {
         const errorCode = data?.code || data?.error;
         if (errorCode === "ROOM_ENDED" || errorCode === "ROOM_EXPIRED") {
@@ -1600,43 +1636,57 @@ export function RoomView({
   const hostActionFailed = useCallback(
     (message: string) => {
       setHostActionError(message);
-      pushToast("error", message);
+      pushToast("error", message, "host-action");
     },
     [pushToast],
   );
 
-  const handleUpdateLock = async (locked: boolean) => {
+  const hostActionSucceeded = useCallback(
+    (message: string) => {
+      setHostActionError(null);
+      pushToast("success", message, "host-action");
+    },
+    [pushToast],
+  );
+
+  const handleUpdateLock = async (locked: boolean): Promise<boolean> => {
     const previous = isLocked;
+    setHostActionError(null);
     setIsLocked(locked); // optimistic
-    const { ok, error } = await roomApiPost("lock", { locked });
+    const { ok, data, error } = await roomApiPost("lock", { locked });
     if (!ok) {
       setIsLocked(previous);
       hostActionFailed(error || "Could not update the room lock.");
-      return;
+      return false;
     }
-    setHostActionError(null);
-    pushToast("success", locked ? "Room locked." : "Room unlocked.");
+    // Apply the authoritative status from the response in the same update
+    // as the feedback toast; no follow-up refetch that could lag or race.
+    setIsLocked(typeof data?.status === "string" ? data.status === "locked" : locked);
+    hostActionSucceeded(locked ? "Room locked." : "Room unlocked.");
     void sendHostBroadcast("lock_state", undefined, { locked });
-    void fetchRoomInfo();
+    return true;
   };
 
-  const handleUpdateTitle = async (newTitle: string) => {
+  const handleUpdateTitle = async (newTitle: string): Promise<boolean> => {
     const previous = roomTitle;
+    setHostActionError(null);
     setRoomTitle(newTitle); // optimistic
-    const { ok, error } = await roomApiPost("title", { title: newTitle });
+    const { ok, data, error } = await roomApiPost("title", { title: newTitle });
     if (!ok) {
       setRoomTitle(previous);
       hostActionFailed(error || "Could not rename the room.");
-      return;
+      return false;
     }
-    setHostActionError(null);
-    pushToast("success", "Room title updated.");
+    setRoomTitle(typeof data?.title === "string" && data.title ? data.title : newTitle);
+    hostActionSucceeded("Room title updated.");
     void sendHostBroadcast("title_changed", undefined, { title: newTitle });
-    void fetchRoomInfo();
+    return true;
   };
 
-  // Kick asks for confirmation first (modal rendered below).
-  const handleKickParticipant = async (targetId: string) => {
+  // Kick asks for confirmation first (modal rendered below); resolving
+  // false here means "not done yet", so no success feedback is shown
+  // until confirmKickParticipant actually completes.
+  const handleKickParticipant = async (targetId: string): Promise<boolean> => {
     const target =
       rosterParticipants.find((participant) => participant.id === targetId) ??
       ({
@@ -1649,12 +1699,14 @@ export function RoomView({
         isMutedByHost: false,
       } as PublicParticipant);
     setPendingKick(target);
+    return false;
   };
 
   const confirmKickParticipant = async () => {
     if (!pendingKick) return;
     const target = pendingKick;
     setPendingKick(null);
+    setHostActionError(null);
     const { ok, error } = await roomApiPost("moderate", {
       action: "kick",
       targetParticipantId: target.id,
@@ -1663,13 +1715,14 @@ export function RoomView({
       hostActionFailed(error || "The kick did not complete. Refresh the participant list and try again.");
       return;
     }
-    setHostActionError(null);
-    pushToast("success", `${target.displayName} was removed from the room.`);
+    setPublicParticipants((previous) => previous.filter((p) => p.id !== target.id));
+    hostActionSucceeded(`${target.displayName} was removed from the room.`);
     void sendHostBroadcast("kick", target.id);
     void fetchRoomInfo();
   };
 
-  const handleMuteParticipant = async (targetId: string, muted: boolean) => {
+  const handleMuteParticipant = async (targetId: string, muted: boolean): Promise<boolean> => {
+    setHostActionError(null);
     const { ok, error } = await roomApiPost("moderate", {
       action: "mute",
       targetParticipantId: targetId,
@@ -1677,15 +1730,19 @@ export function RoomView({
     });
     if (!ok) {
       hostActionFailed(error || "Could not update the participant microphone permission.");
-      return;
+      return false;
     }
-    setHostActionError(null);
-    pushToast("success", muted ? "Participant muted." : "Participant can use their microphone.");
+    setPublicParticipants((previous) =>
+      previous.map((p) => (p.id === targetId ? { ...p, isMutedByHost: muted } : p)),
+    );
+    hostActionSucceeded(muted ? "Participant muted." : "Participant can use their microphone.");
     void sendHostBroadcast("mute", targetId, { muted });
     void fetchRoomInfo();
+    return true;
   };
 
-  const handleSetScreenSharePermission = async (targetId: string, allowed: boolean) => {
+  const handleSetScreenSharePermission = async (targetId: string, allowed: boolean): Promise<boolean> => {
+    setHostActionError(null);
     const { ok, error } = await roomApiPost("moderate", {
       action: "toggle_screen_share",
       targetParticipantId: targetId,
@@ -1693,20 +1750,23 @@ export function RoomView({
     });
     if (!ok) {
       hostActionFailed(error || "Could not update the participant screen-share permission.");
-      return;
+      return false;
     }
-    setHostActionError(null);
-    pushToast(
-      "success",
+    setPublicParticipants((previous) =>
+      previous.map((p) => (p.id === targetId ? { ...p, canScreenShare: allowed } : p)),
+    );
+    hostActionSucceeded(
       allowed ? "Screen sharing allowed for participant." : "Screen sharing disabled for participant.",
     );
     void sendHostBroadcast("mute", targetId, { canScreenShare: allowed });
     void fetchRoomInfo();
+    return true;
   };
 
-  const handleTransferHost = async (targetId: string) => {
+  const handleTransferHost = async (targetId: string): Promise<boolean> => {
     const previousSession = session;
     const previousHostId = verifiedHostId;
+    setHostActionError(null);
     // Optimistic: demote self immediately so controls respond without lag.
     setVerifiedHostId(targetId);
     setSession((previous) => ({ ...previous, role: "member" }));
@@ -1718,32 +1778,40 @@ export function RoomView({
       setVerifiedHostId(previousHostId);
       setSession(previousSession);
       hostActionFailed(error || "Could not transfer host privileges.");
-      return;
+      return false;
     }
-    setHostActionError(null);
     saveRoomSession({ ...previousSession, role: "member" });
-    pushToast("success", "Host privileges transferred.");
+    hostActionSucceeded("Host privileges transferred.");
     void sendHostBroadcast("host_transferred", targetId, { newHostId: targetId });
     void fetchRoomInfo();
     void refreshSession();
+    return true;
   };
 
-  const handleEndRoom = async () => {
+  const handleEndRoom = async (): Promise<boolean> => {
+    setHostActionError(null);
     const { ok, error } = await roomApiPost("end", {});
     if (!ok) {
       hostActionFailed(error || "Could not end the room. Please try again.");
-      return;
+      return false;
     }
-    setHostActionError(null);
     // Notify peers while still connected, then stop media and show the
     // ended screen (no alert, no live mic/camera behind a dialog).
     await sendHostBroadcast("room_ended").catch(() => false);
     cleanupKrisp().catch(() => {});
     enterExit("ended", { clearSession: true });
+    return true;
   };
 
-  const handleSetPassword = async (password: string | null) => {
+  const handleSetPassword = async (password: string | null): Promise<boolean> => {
+    // Validate before the optimistic update so a too-short password never
+    // briefly shows "Password protected" (server minimum: 4 after trim).
+    if (password !== null && password.trim().length < 4) {
+      hostActionFailed("Room password must be at least 4 characters.");
+      return false;
+    }
     const previous = hasRoomPassword;
+    setHostActionError(null);
     setHasRoomPassword(password !== null); // optimistic
     const { ok, data, error } = await roomApiPost("password", {
       password: password ?? undefined,
@@ -1751,18 +1819,14 @@ export function RoomView({
     if (!ok) {
       setHasRoomPassword(previous);
       hostActionFailed(error || "Could not update the room password.");
-      return;
+      return false;
     }
     const nextHasPassword =
       typeof data?.hasPassword === "boolean" ? data.hasPassword : password !== null;
     setHasRoomPassword(nextHasPassword);
-    setHostActionError(null);
-    pushToast(
-      "success",
-      nextHasPassword ? "Room password set." : "Room password removed.",
-    );
+    hostActionSucceeded(nextHasPassword ? "Room password set." : "Room password removed.");
     void sendHostBroadcast("password_state", undefined, { hasPassword: nextHasPassword });
-    void fetchRoomInfo();
+    return true;
   };
 
   // Leave uses a custom confirm modal (rendered below), never native confirm.
@@ -2013,7 +2077,7 @@ export function RoomView({
           </button>
           {isHost && (
             <button
-              onClick={() => setIsHostControlsOpen(true)}
+              onClick={() => { setHostActionError(null); setIsHostControlsOpen(true); }}
               className="lg:hidden min-w-10 min-h-10 w-10 h-10 rounded-xl border border-brand/30 bg-brand/10 text-brand grid place-items-center hover:bg-brand/20 transition-colors"
               aria-label="Open host controls"
               title="Host controls"
@@ -2484,7 +2548,7 @@ export function RoomView({
         onSelectMicrophone={handleSelectMicrophone}
         onToggleFullscreen={handleFullscreenAction}
         onOpenInvite={() => setIsInviteOpen(true)}
-        onOpenHostControls={() => setIsHostControlsOpen(true)}
+        onOpenHostControls={() => { setHostActionError(null); setIsHostControlsOpen(true); }}
         onLeaveRoom={handleLeaveRoom}
       />
 
@@ -2506,7 +2570,7 @@ export function RoomView({
       <HostControlsDialogWithTimer
         roomCreatedAtMs={roomCreatedAtMs}
         isOpen={isHostControlsOpen}
-        onClose={() => setIsHostControlsOpen(false)}
+        onClose={() => { setIsHostControlsOpen(false); setHostActionError(null); }}
         roomCode={roomCode}
         roomTitle={roomTitle ?? ""}
         isLocked={isLocked}

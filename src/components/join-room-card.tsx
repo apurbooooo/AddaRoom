@@ -33,6 +33,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ displayName?: string; password?: string }>({});
   const [showPreview, setShowPreview] = useState(false);
   const submittingRef = useRef(false);
   const roomCode =
@@ -47,12 +48,17 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) {
-      setError("Please enter your display name.");
-      return;
-    }
+    const errors: { displayName?: string; password?: string } = {};
+    if (!displayName.trim()) errors.displayName = "Display name is required.";
     if (room.hasPassword && !password) {
-      setError("This room requires a password — please enter it below.");
+      errors.password = "This room requires a password — please enter it.";
+    }
+    setFieldErrors(errors);
+    if (errors.displayName || errors.password) {
+      setError(null);
+      document
+        .getElementById(errors.displayName ? "join-display-name" : "join-room-password")
+        ?.focus();
       return;
     }
     saveDisplayName(displayName);
@@ -161,7 +167,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
 
       {/* Join Form */}
       {!isFull && !isLocked && !isEnded && (
-        <form onSubmit={handleJoin} className="space-y-4">
+        <form onSubmit={handleJoin} noValidate className="space-y-4">
           <div>
             <label htmlFor="join-display-name" className="block text-xs font-semibold text-gray-300 mb-1.5">
               Your Display Name
@@ -171,9 +177,14 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
                 id="join-display-name"
                 autoComplete="nickname"
                 type="text"
-                required
+                aria-required="true"
+                aria-invalid={fieldErrors.displayName ? true : undefined}
+                aria-describedby={fieldErrors.displayName ? "join-display-name-error" : undefined}
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  setFieldErrors((previous) => ({ ...previous, displayName: undefined }));
+                }}
                 placeholder="Enter your name to join..."
                 maxLength={30}
                 className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
@@ -182,6 +193,11 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
                 <AvatarPortrait avatarId={avatar} size={44} className="border border-[#2a2a2a]" />
               </div>
             </div>
+            {fieldErrors.displayName && (
+              <p id="join-display-name-error" role="alert" className="mt-1.5 text-xs text-rose-300">
+                {fieldErrors.displayName}
+              </p>
+            )}
           </div>
 
           {/* User-Selectable Avatar Gallery */}
@@ -198,18 +214,28 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
                 id="join-room-password"
                 autoComplete="current-password"
                 type="password"
-                required
+                aria-required="true"
+                aria-invalid={fieldErrors.password ? true : undefined}
+                aria-describedby={fieldErrors.password ? "join-room-password-error" : undefined}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setFieldErrors((previous) => ({ ...previous, password: undefined }));
+                }}
                 placeholder="Enter room password..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
+              {fieldErrors.password && (
+                <p id="join-room-password-error" role="alert" className="mt-1.5 text-xs text-rose-300">
+                  {fieldErrors.password}
+                </p>
+              )}
             </div>
           )}
 
           <button
             type="submit"
-            disabled={loading || !displayName.trim()}
+            disabled={loading}
             className="w-full py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}

@@ -248,8 +248,10 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
     devices: MediaDeviceInfo[],
     fallbackLabel: string,
     onChange: (deviceId: string) => void,
-  ) =>
-    devices.length > 0 ? (
+  ) => (
+      // Always render the picker (with "System default") even when the
+      // browser enumerates no devices of this kind before permission —
+      // consistent with the in-room device settings.
       <div>
         <label htmlFor={id} className="block text-xs text-gray-300 mb-1">{label}</label>
         <div className="relative">
@@ -269,7 +271,7 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
           <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-300 pointer-events-none" />
         </div>
       </div>
-    ) : null;
+    );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm" {...modal.backdropProps}>

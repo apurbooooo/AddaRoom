@@ -17,14 +17,14 @@ interface HostControlsDialogProps {
   currentParticipantId: string;
   actionError?: string | null;
   sessionDurationSeconds?: number;
-  onUpdateLock: (locked: boolean) => Promise<void>;
-  onUpdateTitle: (title: string) => Promise<void>;
-  onKickParticipant: (targetParticipantId: string) => Promise<void>;
-  onMuteParticipant: (targetParticipantId: string, muted: boolean) => Promise<void>;
-  onSetScreenSharePermission: (targetParticipantId: string, allowed: boolean) => Promise<void>;
-  onTransferHost: (targetParticipantId: string) => Promise<void>;
-  onEndRoom: () => Promise<void>;
-  onSetPassword: (password: string | null) => Promise<void>;
+  onUpdateLock: (locked: boolean) => Promise<boolean>;
+  onUpdateTitle: (title: string) => Promise<boolean>;
+  onKickParticipant: (targetParticipantId: string) => Promise<boolean>;
+  onMuteParticipant: (targetParticipantId: string, muted: boolean) => Promise<boolean>;
+  onSetScreenSharePermission: (targetParticipantId: string, allowed: boolean) => Promise<boolean>;
+  onTransferHost: (targetParticipantId: string) => Promise<boolean>;
+  onEndRoom: () => Promise<boolean>;
+  onSetPassword: (password: string | null) => Promise<boolean>;
   /** Optional toast callback; inline status is shown regardless. */
   onNotify?: (message: string) => void;
 }
@@ -55,7 +55,9 @@ export function HostControlsDialog({
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [newPassword, setNewPassword] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
+  // Single feedback slot: a success and an error banner can never stack.
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
   const [confirmTransferId, setConfirmTransferId] = useState<string | null>(null);
   const modal = useModalDialog(isOpen, onClose);
@@ -69,15 +71,39 @@ export function HostControlsDialog({
       setShowEndConfirm(false);
       setConfirmKickId(null);
       setConfirmTransferId(null);
-      setStatus(null);
+      setFeedback(null);
+      setPasswordError(null);
     }
   }, [isOpen, roomTitle]);
 
   if (!isOpen) return null;
 
   const notify = (message: string) => {
-    setStatus(message);
+    setPasswordError(null);
+    setFeedback({ kind: "success", text: message });
     onNotify?.(message);
+  };
+
+  // Run a host action and only report success when it actually succeeded.
+  // Any prior banner is cleared first so stale feedback never sits next to
+  // the new result; failures surface via the parent's actionError banner.
+  const runAction = async (
+    action: string,
+    run: () => Promise<boolean>,
+    successMessage: string,
+    onSuccess?: () => void,
+  ) => {
+    setFeedback(null);
+    setPasswordError(null);
+    setLoadingAction(action);
+    try {
+      if (await run()) {
+        onSuccess?.();
+        notify(successMessage);
+      }
+    } finally {
+      setLoadingAction(null);
+    }
   };
 
   const handleSaveTitle = async () => {
@@ -85,62 +111,50 @@ export function HostControlsDialog({
       setEditingTitle(false);
       return;
     }
-    setLoadingAction("title");
-    try {
-      await onUpdateTitle(newTitle.trim());
-      setEditingTitle(false);
-      notify("Room title updated.");
-    } finally {
-      setLoadingAction(null);
-    }
+    await runAction("title", () => onUpdateTitle(newTitle.trim()), "Room title updated.", () =>
+      setEditingTitle(false),
+    );
   };
 
-  const handleToggleLock = async () => {
-    setLoadingAction("lock");
-    try {
-      await onUpdateLock(!isLocked);
-      notify(isLocked ? "Room unlocked — anyone with the code/link can join." : "Room locked to new entries.");
-    } finally {
-      setLoadingAction(null);
-    }
-  };
+  const handleToggleLock = () =>
+    runAction(
+      "lock",
+      () => onUpdateLock(!isLocked),
+      isLocked ? "Room unlocked — anyone with the code/link can join." : "Room locked to new entries.",
+    );
 
+  // Kick opens a separate confirmation modal; success feedback comes from
+  // the parent once the removal actually completes.
   const handleKick = async (id: string) => {
-    setLoadingAction(`kick_${id}`);
-    try {
-      await onKickParticipant(id);
-      setConfirmKickId(null);
-      notify("Participant removed from the room.");
-    } finally {
-      setLoadingAction(null);
-    }
+    setFeedback(null);
+    setPasswordError(null);
+    setConfirmKickId(null);
+    await onKickParticipant(id);
   };
 
-  const handleMute = async (id: string, muted: boolean) => {
-    setLoadingAction(`mute_${id}`);
-    try { await onMuteParticipant(id, muted); notify(muted ? "Participant muted." : "Participant can use their microphone again."); }
-    finally { setLoadingAction(null); }
-  };
+  const handleMute = (id: string, muted: boolean) =>
+    runAction(
+      `mute_${id}`,
+      () => onMuteParticipant(id, muted),
+      muted ? "Participant muted." : "Participant can use their microphone again.",
+    );
 
-  const handleScreenShare = async (id: string, allowed: boolean) => {
-    setLoadingAction(`share_${id}`);
-    try { await onSetScreenSharePermission(id, allowed); notify(allowed ? "Screen sharing allowed for participant." : "Screen sharing disabled for participant."); }
-    finally { setLoadingAction(null); }
-  };
+  const handleScreenShare = (id: string, allowed: boolean) =>
+    runAction(
+      `share_${id}`,
+      () => onSetScreenSharePermission(id, allowed),
+      allowed ? "Screen sharing allowed for participant." : "Screen sharing disabled for participant.",
+    );
 
-  const handleTransfer = async (id: string) => {
-    setLoadingAction(`transfer_${id}`);
-    try {
-      await onTransferHost(id);
+  const handleTransfer = (id: string) =>
+    runAction(`transfer_${id}`, () => onTransferHost(id), "Host privileges transferred.", () => {
       setConfirmTransferId(null);
-      notify("Host privileges transferred.");
       onClose();
-    } finally {
-      setLoadingAction(null);
-    }
-  };
+    });
 
   const handleEndRoom = async () => {
+    setFeedback(null);
+    setPasswordError(null);
     setLoadingAction("end");
     try {
       await onEndRoom();
@@ -150,26 +164,22 @@ export function HostControlsDialog({
   };
 
   const handleSetPassword = async () => {
-    if (!newPassword.trim()) return;
-    setLoadingAction("setPassword");
-    try {
-      await onSetPassword(newPassword.trim());
-      setNewPassword("");
-      notify("Room password set.");
-    } finally {
-      setLoadingAction(null);
+    const password = newPassword.trim();
+    if (!password) return;
+    // Validate before any optimistic update or request (server minimum is
+    // 4 characters after trimming; see MIN_ROOM_PASSWORD_LENGTH).
+    if (password.length < 4) {
+      setFeedback(null);
+      setPasswordError("Room password must be at least 4 characters.");
+      return;
     }
+    await runAction("setPassword", () => onSetPassword(password), "Room password set.", () =>
+      setNewPassword(""),
+    );
   };
 
-  const handleRemovePassword = async () => {
-    setLoadingAction("removePassword");
-    try {
-      await onSetPassword(null);
-      notify("Room password removed.");
-    } finally {
-      setLoadingAction(null);
-    }
-  };
+  const handleRemovePassword = () =>
+    runAction("removePassword", () => onSetPassword(null), "Room password removed.");
 
   const otherParticipants = participants.filter((p) => p.id !== currentParticipantId);
 
@@ -194,8 +204,21 @@ export function HostControlsDialog({
           </div>
         </div>
 
-        {actionError && <p className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" role="alert">{actionError}</p>}
-        {status && <p className="mb-4 rounded-xl border border-brand/30 bg-brand/10 px-3 py-2 text-xs text-brand" role="status" aria-live="polite">{status}</p>}
+        {actionError ? (
+          <p className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" role="alert">{actionError}</p>
+        ) : feedback ? (
+          <p
+            className={`mb-4 rounded-xl border px-3 py-2 text-xs ${
+              feedback.kind === "error"
+                ? "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                : "border-brand/30 bg-brand/10 text-brand"
+            }`}
+            role={feedback.kind === "error" ? "alert" : "status"}
+            aria-live="polite"
+          >
+            {feedback.text}
+          </p>
+        ) : null}
 
         {/* Room Title Edit */}
         <div className="mb-5 p-3.5 rounded-xl bg-black border border-[#2a2a2a]">
@@ -273,7 +296,12 @@ export function HostControlsDialog({
               autoComplete="new-password"
               type="password"
               value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              aria-invalid={passwordError ? true : undefined}
+              aria-describedby={passwordError ? "host-room-password-error" : undefined}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                setPasswordError(null);
+              }}
               placeholder="Enter new password..."
               className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
             />
@@ -304,6 +332,11 @@ export function HostControlsDialog({
               </button>
             )}
           </div>
+          {passwordError && (
+            <p id="host-room-password-error" role="alert" className="mb-2 text-[11px] text-rose-300">
+              {passwordError}
+            </p>
+          )}
           <p className="text-[11px]">
             Status:{" "}
             {hasPassword ? (

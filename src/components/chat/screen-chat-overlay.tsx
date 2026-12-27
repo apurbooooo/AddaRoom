@@ -38,16 +38,19 @@ export function ScreenChatOverlay({
   if (visibleMessages.length === 0) return null;
 
   // Position alignment classes
+  // Bottom positions reserve extra space (pb-14) so stacked captions end
+  // above the participant name pill (bottom-2.5, ~28px tall) instead of
+  // covering it; top positions clear the tile header row.
   const positionClasses = {
-    "bottom-left": "justify-end items-start",
-    "bottom-right": "justify-end items-end",
-    "top-left": "justify-start items-start pt-16",
-    "top-right": "justify-start items-end pt-16",
+    "bottom-left": "justify-end items-start pt-6 pb-14",
+    "bottom-right": "justify-end items-end pt-6 pb-14",
+    "top-left": "justify-start items-start pt-16 pb-6",
+    "top-right": "justify-start items-end pt-16 pb-6",
   }[config.position];
 
   return (
     <div
-      className={`pointer-events-none absolute inset-0 z-30 p-6 flex flex-col ${positionClasses} overflow-hidden`} aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 z-30 px-6 flex flex-col ${positionClasses} overflow-hidden`} aria-hidden="true"
     >
       <div className="flex flex-col gap-2 max-w-sm w-full">
         {visibleMessages.map((msg) => {
