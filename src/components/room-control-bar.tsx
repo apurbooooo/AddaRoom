@@ -311,7 +311,7 @@ export function RoomControlBar({
         onClose={() => setShowReactions(false)}
         align="center"
         ariaLabel="Reactions"
-        className="flex items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md animate-in slide-in-from-bottom-2 duration-150"
+        className="flex items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md"
       >
           {reactionsList.map((emoji) => (
             <button
@@ -355,7 +355,7 @@ export function RoomControlBar({
           align="center"
           width={340}
           ariaLabel="Screen share quality"
-          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl animate-in fade-in duration-150"
+          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl"
         >
           <ShareQualityPicker
             qualityMode={qualityMode}
@@ -376,7 +376,7 @@ export function RoomControlBar({
           width={340}
           role="dialog"
           ariaLabel="Microphone Audio Settings"
-          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl text-left animate-in fade-in duration-150"
+          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl text-left"
         >
           <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#2a2a2a]">
             <p className="text-[13px] font-bold text-white flex items-center gap-1.5">

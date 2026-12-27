@@ -224,7 +224,7 @@ html.addaroom-pseudo-fullscreen .room-shell { position: fixed; inset: 0; z-index
   }
 }
 .popover-in {
-  animation: popover-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: popover-in 200ms cubic-bezier(0.16, 1, 0.3, 1) !important;
   transform-origin: bottom center;
 }
 @media (prefers-reduced-motion: reduce) {
