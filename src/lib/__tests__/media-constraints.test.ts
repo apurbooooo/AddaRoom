@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { getScreenShareOptions, getScreenSharePublishOptions } from "@/lib/media-constraints";
+import {
+  DEFAULT_SHARE_QUALITY_MODE,
+  SHARE_QUALITY_OPTIONS,
+  SHARE_QUALITY_STORAGE_KEY,
+  getScreenShareOptions,
+  getScreenSharePublishOptions,
+  loadShareQualityMode,
+  saveShareQualityMode,
+  shouldRenderLiveScreenVideo,
+} from "@/lib/media-constraints";
 
 describe("screen share capture presets", () => {
   it("requests 1080p at 30fps in High mode", () => {
@@ -53,9 +62,51 @@ describe("screen share capture presets", () => {
     expect(publish?.red).toBe(false);
   });
 
-  it("other modes keep LiveKit publish defaults", () => {
-    for (const mode of ["auto", "high", "high60", "balanced", "saver"] as const) {
-      expect(getScreenSharePublishOptions(mode)).toBeUndefined();
+  it("Auto keeps LiveKit publish defaults", () => {
+    expect(getScreenSharePublishOptions("auto")).toBeUndefined();
+  });
+
+  it("defaults to 1080p60, listed first, Movie kept in the picker", () => {
+    expect(DEFAULT_SHARE_QUALITY_MODE).toBe("high60");
+    expect(SHARE_QUALITY_OPTIONS[0].mode).toBe("high60");
+    expect(SHARE_QUALITY_OPTIONS.map((o) => o.mode)).toEqual([
+      "high60", "movie", "high", "balanced", "saver", "auto",
+    ]);
+  });
+
+  it("persists the chosen quality and falls back to 1080p60", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    expect(loadShareQualityMode(storage)).toBe("high60");
+    saveShareQualityMode("movie", storage);
+    expect(store.get(SHARE_QUALITY_STORAGE_KEY)).toBe("movie");
+    expect(loadShareQualityMode(storage)).toBe("movie");
+    store.set(SHARE_QUALITY_STORAGE_KEY, "junk");
+    expect(loadShareQualityMode(storage)).toBe("high60");
+    expect(loadShareQualityMode(null)).toBe("high60");
+  });
+
+  it("publishes per-mode encoding with simulcast fallbacks", () => {
+    expect(getScreenSharePublishOptions("high60")?.screenShareEncoding).toEqual({
+      maxBitrate: 10_000_000, maxFramerate: 60, priority: "high",
+    });
+    expect(getScreenSharePublishOptions("high60")?.forceStereo).toBe(true);
+    expect(getScreenSharePublishOptions("high")?.screenShareEncoding?.maxBitrate).toBe(6_000_000);
+    expect(getScreenSharePublishOptions("balanced")?.screenShareEncoding?.maxBitrate).toBe(2_500_000);
+    expect(getScreenSharePublishOptions("saver")?.screenShareEncoding?.maxBitrate).toBe(800_000);
+    for (const mode of ["high60", "high", "balanced"] as const) {
+      expect(getScreenSharePublishOptions(mode)?.simulcast).toBe(true);
+      expect(getScreenSharePublishOptions(mode)?.screenShareSimulcastLayers?.length).toBeGreaterThan(0);
     }
+  });
+
+  it("never renders the local screen share live (recursion guard)", () => {
+    expect(shouldRenderLiveScreenVideo(true, false)).toBe(false);
+    expect(shouldRenderLiveScreenVideo(false, false)).toBe(true);
+    expect(shouldRenderLiveScreenVideo(false, true)).toBe(true);
+    expect(shouldRenderLiveScreenVideo(true, true)).toBe(true);
   });
 });

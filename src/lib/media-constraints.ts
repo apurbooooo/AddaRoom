@@ -5,6 +5,67 @@ import {
   VideoPreset,
 } from "livekit-client";
 
+export const DEFAULT_SHARE_QUALITY_MODE: ScreenShareQualityMode = "high60";
+export const SHARE_QUALITY_STORAGE_KEY = "addaroom-share-quality";
+
+export interface ShareQualityOption {
+  mode: ScreenShareQualityMode;
+  name: string;
+  spec: string;
+  upload: string;
+  useCase: string;
+  badge?: string;
+}
+
+/** Picker order: default first, Movie kept prominent, then descending. */
+export const SHARE_QUALITY_OPTIONS: ShareQualityOption[] = [
+  { mode: "high60", name: "High", spec: "1080p · 60fps", upload: "~10 Mbps upload", useCase: "Smooth motion, games, scrolling", badge: "Default" },
+  { mode: "movie", name: "🎬 Movie", spec: "1080p · 30fps · stereo", upload: "~8 Mbps upload", useCase: "Films from VLC or a movie tab" },
+  { mode: "high", name: "High", spec: "1080p · 30fps", upload: "~6 Mbps upload", useCase: "Sharp text, code, presentations" },
+  { mode: "balanced", name: "Balanced", spec: "720p · 30fps", upload: "~2.5 Mbps upload", useCase: "Everyday sharing on normal Wi-Fi" },
+  { mode: "saver", name: "Data Saver", spec: "480p · 20fps", upload: "~0.8 Mbps upload", useCase: "Slow or metered connections" },
+  { mode: "auto", name: "Auto", spec: "Browser decides", upload: "Varies", useCase: "Let the browser pick for you" },
+];
+
+export function shareQualityOption(mode: ScreenShareQualityMode): ShareQualityOption {
+  return SHARE_QUALITY_OPTIONS.find((o) => o.mode === mode) ?? SHARE_QUALITY_OPTIONS[0];
+}
+
+export function isShareQualityMode(value: unknown): value is ScreenShareQualityMode {
+  return SHARE_QUALITY_OPTIONS.some((o) => o.mode === value);
+}
+
+/** Saved choice wins; first visit (or junk in storage) gets 1080p60. */
+export function loadShareQualityMode(
+  storage: Pick<Storage, "getItem"> | null | undefined =
+    typeof window !== "undefined" ? window.localStorage : null,
+): ScreenShareQualityMode {
+  try {
+    const saved = storage?.getItem(SHARE_QUALITY_STORAGE_KEY);
+    return isShareQualityMode(saved) ? saved : DEFAULT_SHARE_QUALITY_MODE;
+  } catch {
+    return DEFAULT_SHARE_QUALITY_MODE;
+  }
+}
+
+export function saveShareQualityMode(
+  mode: ScreenShareQualityMode,
+  storage: Pick<Storage, "setItem"> | null | undefined =
+    typeof window !== "undefined" ? window.localStorage : null,
+): void {
+  try { storage?.setItem(SHARE_QUALITY_STORAGE_KEY, mode); } catch { /* private mode */ }
+}
+
+/**
+ * Never render the local user's own screen-share track live: when they
+ * share their whole screen, that preview is itself captured, producing
+ * recursive hall-of-mirrors nesting (worst in fullscreen). Remote shares
+ * and the ffmpeg movie tile render live.
+ */
+export function shouldRenderLiveScreenVideo(isLocal: boolean, isMovieStream: boolean): boolean {
+  return !isLocal || isMovieStream;
+}
+
 export function isScreenShareSupported(): boolean {
   if (typeof window === "undefined" || typeof navigator === "undefined") {
     return false;
@@ -42,6 +103,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       return {
         audio,
         systemAudio,
+        contentHint: "detail",
         resolution: {
           width: 1920,
           height: 1080,
@@ -50,8 +112,14 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       };
     case "high60":
       return {
-        audio,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 2,
+        },
         systemAudio,
+        contentHint: "motion",
         resolution: {
           width: 1920,
           height: 1080,
@@ -62,6 +130,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       return {
         audio,
         systemAudio,
+        contentHint: "detail",
         resolution: {
           width: 1280,
           height: 720,
@@ -72,6 +141,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       return {
         audio,
         systemAudio,
+        contentHint: "detail",
         resolution: {
           width: 854,
           height: 480,
@@ -86,34 +156,70 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
 }
 
 /**
- * Publish options for a screen share. Only Movie mode overrides the LiveKit
- * defaults: a high-bitrate 1080p30 main layer with simulcast fallbacks so
- * mobile / weak-connection viewers get a lower layer instead of buffering,
- * plus stereo movie audio that DTX/RED voice tricks must not mangle.
- * The same options object is applied by the SDK to both the video and the
- * screen-audio track; each field only affects its own kind.
+ * Publish options per quality mode. Explicit encoding + simulcast layers
+ * so mobile / weak-connection viewers get a lower layer instead of
+ * buffering. Auto keeps LiveKit defaults. The same options object is
+ * applied by the SDK to both the video and screen-audio tracks; each
+ * field only affects its own kind. Movie/High60 get stereo audio that
+ * DTX/RED voice tricks must not mangle.
  */
 export function getScreenSharePublishOptions(
   mode: ScreenShareQualityMode,
 ): TrackPublishOptions | undefined {
-  if (mode !== "movie") return undefined;
-  return {
-    screenShareEncoding: {
-      maxBitrate: 8_000_000,
-      maxFramerate: 30,
-      priority: "high",
-    },
-    simulcast: true,
-    // Ordered lowest to highest, per the SDK.
-    screenShareSimulcastLayers: [
-      new VideoPreset(640, 360, 600_000, 30),
-      new VideoPreset(1280, 720, 2_500_000, 30),
-    ],
-    // Films: keep the frame rate smooth, let resolution dip first.
-    degradationPreference: "maintain-framerate",
-    audioPreset: { maxBitrate: 192_000, priority: "high" },
-    forceStereo: true,
-    dtx: false,
-    red: false,
-  };
+  switch (mode) {
+    case "high60":
+      return {
+        screenShareEncoding: { maxBitrate: 10_000_000, maxFramerate: 60, priority: "high" },
+        simulcast: true,
+        screenShareSimulcastLayers: [
+          new VideoPreset(640, 360, 800_000, 30),
+          new VideoPreset(1280, 720, 3_000_000, 60),
+        ],
+        degradationPreference: "maintain-framerate",
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
+      };
+    case "movie":
+      return {
+        screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "high" },
+        simulcast: true,
+        screenShareSimulcastLayers: [
+          new VideoPreset(640, 360, 600_000, 30),
+          new VideoPreset(1280, 720, 2_500_000, 30),
+        ],
+        degradationPreference: "maintain-framerate",
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
+      };
+    case "high":
+      return {
+        screenShareEncoding: { maxBitrate: 6_000_000, maxFramerate: 30, priority: "high" },
+        simulcast: true,
+        screenShareSimulcastLayers: [
+          new VideoPreset(640, 360, 600_000, 30),
+          new VideoPreset(1280, 720, 2_500_000, 30),
+        ],
+        degradationPreference: "maintain-resolution",
+      };
+    case "balanced":
+      return {
+        screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 30, priority: "medium" },
+        simulcast: true,
+        screenShareSimulcastLayers: [new VideoPreset(640, 360, 600_000, 30)],
+        degradationPreference: "maintain-resolution",
+      };
+    case "saver":
+      return {
+        screenShareEncoding: { maxBitrate: 800_000, maxFramerate: 20, priority: "medium" },
+        simulcast: false,
+        degradationPreference: "maintain-framerate",
+      };
+    case "auto":
+    default:
+      return undefined;
+  }
 }

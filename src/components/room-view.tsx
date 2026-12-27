@@ -39,7 +39,7 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { getScreenShareOptions, getScreenSharePublishOptions } from "@/lib/media-constraints";
+import { getScreenShareOptions, getScreenSharePublishOptions, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -314,7 +314,7 @@ export function RoomView({
   const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [isVideoEnabled, setIsVideoEnabled] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
-  const [qualityMode, setQualityMode] = useState<ScreenShareQualityMode>("high");
+  const [qualityMode, setQualityMode] = useState<ScreenShareQualityMode>(() => loadShareQualityMode());
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   // Device prefs written by the pre-join UI; applied on join and kept in
   // sync when switching devices in-room.
@@ -1625,6 +1625,7 @@ export function RoomView({
   const handleChangeQualityMode = useCallback(
     (mode: ScreenShareQualityMode) => {
       setQualityMode(mode);
+      saveShareQualityMode(mode);
       if (mode === "movie" && !roomRef.current?.localParticipant.isScreenShareEnabled) {
         pushToast(
           "info",

@@ -4,7 +4,9 @@ import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
 import { ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
 import { ChatMessagePacket, OverlayChatConfig, ScreenShareQualityMode } from "@/types";
 import { Participant, Track, TrackPublication } from "livekit-client";
-import { Maximize2, Minimize2, MessageSquare, Monitor, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronUp, Maximize2, Minimize2, MessageSquare, Monitor, MonitorUp, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
+import { ShareQualityPicker } from "./share-quality-picker";
 import { useEffect, useRef, useState } from "react";
 
 interface ScreenShareStageProps {
@@ -47,6 +49,7 @@ export function ScreenShareStage({
     const [isMuted, setIsMuted] = useState(false);
     const [showOverlaySettings, setShowOverlaySettings] = useState(false);
     const [showChat, setShowChat] = useState(false);
+    const [showQualityPicker, setShowQualityPicker] = useState(false);
     const [chatText, setChatText] = useState("");
     const [showControls, setShowControls] = useState(true);
     const [isPortrait, setIsPortrait] = useState(false);
@@ -73,8 +76,14 @@ export function ScreenShareStage({
         if (fullscreenHintTimer.current) clearTimeout(fullscreenHintTimer.current);
     }, []);
 
+    // Own screen share is never rendered live: sharing the whole screen
+    // would capture this preview and recurse (hall of mirrors), worst in
+    // fullscreen. Friends still see the real stream.
+    const renderLiveVideo = shouldRenderLiveScreenVideo(isLocal, isMovieStream);
+
     // Attach screen share video track
     useEffect(() => {
+        if (!renderLiveVideo) return;
         let screenTrackPub: TrackPublication | undefined;
         let screenAudioPub: TrackPublication | undefined;
 
@@ -144,7 +153,7 @@ export function ScreenShareStage({
             if (audioRef.current) screenAudioPub?.track?.detach(audioRef.current);
             clearInterval(timer);
         };
-    }, [participant, isLocal]);
+    }, [participant, isLocal, renderLiveVideo]);
 
     // Handle Fullscreen
     const toggleFullscreen = async () => {
@@ -225,8 +234,25 @@ export function ScreenShareStage({
                 isFullscreen ? "rounded-none border-none screen-share-fullscreen" : ""
             }`}
         >
-            {/* Video Element */}
-            <video ref={videoRef} autoPlay playsInline muted={isLocal} className="w-full h-full object-contain" />
+            {renderLiveVideo ? (
+                <video ref={videoRef} autoPlay playsInline muted={isLocal} className="w-full h-full object-contain" />
+            ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,#12202a_0%,#070707_70%)] px-6 text-center">
+                    <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-brand/30 bg-brand/10 text-brand">
+                        <MonitorUp className="h-8 w-8" aria-hidden />
+                    </span>
+                    <p className="text-lg font-bold text-white">You&apos;re sharing your screen</p>
+                    <p className="max-w-sm text-sm leading-relaxed text-gray-300">
+                        Everyone in the room sees it live at {shareQualityOption(qualityMode).name} {shareQualityOption(qualityMode).spec}.
+                        Your own preview is hidden so sharing your whole screen doesn&apos;t mirror into itself.
+                    </p>
+                    {onStopSharing && (
+                        <button onClick={onStopSharing} className="mt-1 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-rose-500">
+                            Stop sharing
+                        </button>
+                    )}
+                </div>
+            )}
             {isFullscreen && isPortrait && (
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 rounded-full border border-white/15 bg-black/75 px-4 py-2 text-xs text-white shadow-lg sm:hidden" role="status">
                     Rotate your phone for a wider view
@@ -297,7 +323,9 @@ export function ScreenShareStage({
                         </button>
                     )}
 
-                    {/* Fullscreen button */}
+                    {/* Fullscreen button (remote/movie only; local placeholder
+                        fullscreen would just magnify the placeholder) */}
+                    {renderLiveVideo && (
                     <button
                         onClick={toggleFullscreen}
                         className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-slate-200 transition-colors shadow-lg"
@@ -306,6 +334,7 @@ export function ScreenShareStage({
                     >
                         {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </button>
+                    )}
 
                     {/* Stop sharing button if local */}
                     {isLocal && onStopSharing && (
@@ -325,22 +354,27 @@ export function ScreenShareStage({
                 </p>
             )}
             {isLocal && onChangeQualityMode && (
-                <div className="absolute bottom-3 left-3 z-40 flex items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs text-gray-200">
-                    <label htmlFor="screen-share-quality">Share quality</label>
-                    <select
-                        id="screen-share-quality"
-                        value={qualityMode}
-                        onChange={(event) => onChangeQualityMode(event.target.value as ScreenShareQualityMode)}
-                        className="rounded-lg border border-white/15 bg-black px-2 py-1 text-xs text-white"
+                <div className="absolute bottom-3 left-3 z-40">
+                    {showQualityPicker && (
+                        <div className="absolute bottom-full left-0 mb-2 w-[min(21rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto rounded-2xl border border-[#2a2a2a] bg-[#111111] p-3 shadow-2xl">
+                            <ShareQualityPicker
+                                qualityMode={qualityMode}
+                                isSharing
+                                onChangeQualityMode={(mode) => { onChangeQualityMode(mode); setShowQualityPicker(false); }}
+                            />
+                        </div>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => setShowQualityPicker((v) => !v)}
+                        aria-expanded={showQualityPicker}
+                        aria-label={`Share quality: ${shareQualityOption(qualityMode).name} ${shareQualityOption(qualityMode).spec}. Change quality`}
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs font-semibold text-gray-100 backdrop-blur-md transition-colors hover:bg-black"
                     >
-                        <option value="movie">🎬 Movie 1080p</option>
-                        <option value="high">High 1080p30</option>
-                        <option value="high60">High 1080p60</option>
-                        <option value="balanced">Balanced 720p30</option>
-                        <option value="saver">Data saver 480p</option>
-                        <option value="auto">Auto</option>
-                    </select>
-                    <span className="text-gray-300">applies next share</span>
+                        <Monitor className="h-3.5 w-3.5 text-brand" aria-hidden />
+                        {shareQualityOption(qualityMode).name} · {shareQualityOption(qualityMode).spec}
+                        <ChevronUp className={`h-3.5 w-3.5 transition-transform ${showQualityPicker ? "rotate-180" : ""}`} aria-hidden />
+                    </button>
                 </div>
             )}
 

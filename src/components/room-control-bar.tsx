@@ -32,7 +32,8 @@ import {
 } from "lucide-react";
 import { ScreenShareQualityMode } from "@/types";
 import { soundManager } from "@/lib/sound-effects";
-import { isScreenShareSupported } from "@/lib/media-constraints";
+import { isScreenShareSupported, shareQualityOption } from "@/lib/media-constraints";
+import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
 
 interface RoomControlBarProps {
@@ -318,46 +319,18 @@ export function RoomControlBar({
           anchorRefs={[qualityButtonRef]}
           onClose={() => setShowQualityMenu(false)}
           align="center"
-          width={248}
+          width={340}
           ariaLabel="Screen share quality"
-          className="p-2 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl text-xs space-y-1 animate-in fade-in duration-150"
+          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl animate-in fade-in duration-150"
         >
-          <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-300">
-            Screen Share Mode
-          </p>
-          {(
-            [
-              ["movie", "🎬 Movie (1080p, best for films)"],
-              ["high", "High (1080p 30fps)"],
-              ["high60", "High (1080p 60fps)"],
-              ["balanced", "Balanced (720p 30fps)"],
-              ["saver", "Data Saver (480p)"],
-              ["auto", "Auto (browser default)"],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={qualityMode === mode}
-              onClick={() => {
-                onChangeQualityMode(mode);
-                setShowQualityMenu(false);
-              }}
-              className={`w-full text-left px-2 py-1.5 rounded-lg transition-colors ${
-                qualityMode === mode
-                  ? "bg-brand text-black font-semibold"
-                  : "text-gray-300 hover:bg-[#1a1a1a]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          {qualityMode === "movie" && (
-            <p className="px-2 py-1.5 text-[11px] leading-relaxed text-gray-300">
-              Share the VLC window or the movie tab, and enable audio in the browser picker
-              (“Share tab audio” / system audio) so everyone hears the film.
-            </p>
-          )}
+          <ShareQualityPicker
+            qualityMode={qualityMode}
+            isSharing={isScreenSharing}
+            onChangeQualityMode={(mode) => {
+              onChangeQualityMode(mode);
+              setShowQualityMenu(false);
+            }}
+          />
         </AnchoredPopover>
       )}
 
@@ -701,8 +674,8 @@ export function RoomControlBar({
                   ? "bg-cyan-200 hover:bg-cyan-100 text-slate-950"
                   : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300"
               }`}
-              title="Screen Share Quality Settings"
-              aria-label="Screen share quality settings"
+              title={`Share quality: ${shareQualityOption(qualityMode).name} ${shareQualityOption(qualityMode).spec}`}
+              aria-label={`Screen share quality settings, currently ${shareQualityOption(qualityMode).name} ${shareQualityOption(qualityMode).spec}`}
               aria-expanded={showQualityMenu}
             >
               <ChevronUp className="w-3.5 h-3.5" />
@@ -1010,6 +983,15 @@ export function RoomControlBar({
                     {isScreenSharing ? "Stop" : "Share"}
                   </button>
                 </div>
+              </div>
+
+              {/* Share quality (same picker as desktop) */}
+              <div className="rounded-2xl border border-[#262626] bg-black p-3">
+                <ShareQualityPicker
+                  qualityMode={qualityMode}
+                  isSharing={isScreenSharing}
+                  onChangeQualityMode={onChangeQualityMode}
+                />
               </div>
 
               {/* Utilities & Controls */}
