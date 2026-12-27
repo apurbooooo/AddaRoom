@@ -1696,7 +1696,9 @@ export function RoomView({
           if (audioPublication?.track) {
             // Tell the encoder this is music/movie audio, not speech.
             try { audioPublication.track.mediaStreamTrack.contentHint = "music"; } catch {}
-            try { await audioPublication.track.mediaStreamTrack.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceIsolation: false } as MediaTrackConstraints); } catch {}
+            // APM is disabled at capture time in getScreenShareOptions;
+            // applyConstraints after capture cannot undo voice processing.
+            console.info("[AddaRoom] share audio settings", audioPublication.track.mediaStreamTrack.getSettings());
             void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
             setShareAudioPoor(shareAudioQuality(audioPublication.track.mediaStreamTrack.getSettings()) === "poor");
             pushToast("success", describeShareAudio(audioPublication.track.mediaStreamTrack.getSettings()), "screen-share-audio");
@@ -1710,7 +1712,7 @@ export function RoomView({
           } else if (isFirefoxBrowser()) {
             pushToast(
               "info",
-              "Firefox screen audio can sound robotic or drop out. For clear movie sound, share from Chrome/Edge (tick \"Share tab audio\") or use the 🎬 movie stream.",
+              "Firefox cannot capture system/tab audio at all — any movie sound friends hear is your mic picking up your speakers. For clear sound share from Chrome/Edge/Brave (tick \"Share tab audio\") or use the 🎬 movie stream.",
               "screen-share-audio",
             );
           }
@@ -2656,7 +2658,7 @@ export function RoomView({
 
           {shareAudioPoor && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/40 bg-black/95 px-3 py-2 text-xs text-amber-100 shadow-xl" role="alert">
-              <p>⚠️ Share sound is mono/low-quality (this browser captures voice-grade audio). For crystal-clear movie sound: Chrome/Edge tab share with “Share tab audio”, or the 🎬 Movie stream.</p>
+              <p>⚠️ Share sound is mono/low-quality (voice processing still on, or this browser cannot capture clean stereo). For crystal-clear movie sound: Chrome/Edge tab share with “Share tab audio”, or the 🎬 Movie stream.</p>
               <div className="mt-1.5 flex gap-2">
                 {isHost && <button onClick={() => setIsMovieStreamOpen(true)} className="rounded-lg bg-brand px-2.5 py-1 font-semibold text-black">Open 🎬 Movie stream</button>}
                 <button onClick={() => setShareAudioPoor(false)} className="rounded-lg bg-white/10 px-2.5 py-1">Dismiss</button>

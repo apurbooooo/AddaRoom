@@ -74,16 +74,28 @@ export function isScreenShareSupported(): boolean {
 }
 
 export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShareCaptureOptions {
-  // Ask the browser picker to offer system/tab audio. The browser still decides
-  // whether the selected source can provide an audio track.
-  // Clean capture for every mode: voice processing (echo cancel / noise
-  // suppression / AGC) on movie audio causes robotic, pumping sound —
-  // worst in Firefox. Stereo 48kHz ideal where the browser supports it.
-  // Simplest possible: audio:true. A constraints object here made
-  // Chromium (Chrome/Brave) capture voice-grade/mono share audio.
-  // Processing is switched off via applyConstraints after capture.
-  const audio = true;
+  // Chromium getDisplayMedia silently enables full voice processing
+  // (APM: AGC/NS/EC, mono-first) by default — that is why shared movie
+  // audio sounded like a voice call with music cut. Reliable stereo
+  // (Discord-grade) requires turning APM OFF at capture time with
+  // explicit constraints; audio:true keeps APM on, and applyConstraints
+  // after capture is too late. restrictOwnAudio keeps the sharer's own
+  // voice out of system-audio capture (echo prevention).
+  const audio = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: 2,
+    sampleRate: 48000,
+    restrictOwnAudio: true,
+    suppressLocalAudioPlayback: false,
+    voiceIsolation: false,
+  } as ScreenShareCaptureOptions["audio"];
   const systemAudio = "include" as const;
+  // windowAudio:'system' asks Chromium to offer system audio for window
+  // shares too (e.g. VLC). LiveKit's option type lags the spec; the SDK
+  // forwards known fields, extra fields are harmless where unsupported.
+  const windowAudio = "system" as const;
 
   switch (mode) {
     case "movie":
@@ -93,61 +105,66 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       return {
 audio,
         systemAudio,
+        windowAudio,
         contentHint: "motion",
         resolution: {
           width: 1920,
           height: 1080,
           frameRate: 30,
         },
-      };
+      } as ScreenShareCaptureOptions;
     case "high":
       return {
         audio,
         systemAudio,
+        windowAudio,
         contentHint: "detail",
         resolution: {
           width: 1920,
           height: 1080,
           frameRate: 30,
         },
-      };
+      } as ScreenShareCaptureOptions;
     case "high60":
       return {
 audio,
         systemAudio,
+        windowAudio,
         contentHint: "motion",
         resolution: {
           width: 1920,
           height: 1080,
           frameRate: 60,
         },
-      };
+      } as ScreenShareCaptureOptions;
     case "balanced":
       return {
         audio,
         systemAudio,
+        windowAudio,
         contentHint: "detail",
         resolution: {
           width: 1280,
           height: 720,
           frameRate: 30,
         },
-      };
+      } as ScreenShareCaptureOptions;
     case "saver":
       return {
         audio,
         systemAudio,
+        windowAudio,
         contentHint: "detail",
         resolution: {
           width: 854,
           height: 480,
           frameRate: 20,
         },
-      };
+      } as ScreenShareCaptureOptions;
     case "auto":
     default:
       // Leave capture selection to the browser and the user's display picker.
-      return { audio, systemAudio };
+      return { audio, systemAudio, windowAudio } as ScreenShareCaptureOptions;
   }
 }
 

@@ -89,9 +89,11 @@ export function ShareQualityPicker({
       </div>
       <div className="mt-2 rounded-xl border border-brand/30 bg-brand/5 px-3 py-2 text-[11px] leading-relaxed text-gray-300">
         <p className="font-semibold text-white">🎧 Crystal-clear share sound</p>
-        <p>Browser video: use <b>Chrome/Edge</b>, share the <b>tab</b> and tick <b>“Share tab audio”</b>.</p>
+        <p>Everything you hear (A–Z): use <b>Chrome/Edge/Brave</b>, share <b>Entire screen</b> and tick <b>“Also share system audio”</b> — friends hear your whole PC sound exactly as you do.</p>
+        <p>Tab share sends <b>only that tab's</b> sound (tick “Share tab audio”).</p>
+        <p>Your own room voice is auto-excluded so there's no echo — everything else goes through.</p>
         <p>Movie file (VLC/MKV): use the <b>🎬 Movie stream</b> — Discord-grade stereo, no browser limits.</p>
-        <p className="text-amber-200">Firefox share audio is voice-grade mono and will sound poor — switch browser for movies.</p>
+        <p className="text-amber-200">Firefox cannot capture system audio at all — friends would only hear your mic picking up speakers. Use Chrome/Edge/Brave for sharing.</p>
       </div>
       <p className="px-1 pt-2 text-[11px] leading-relaxed text-gray-400">
         {qualityMode === "movie"

@@ -29,7 +29,7 @@ describe("screen share capture presets", () => {
   });
 
   it("leaves capture quality to the browser in Auto mode", () => {
-    expect(getScreenShareOptions("auto").audio).toBe(true);
+    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, channelCount: 2 });
   });
 
   it("Movie mode captures 1080p30 motion content with clean stereo audio", () => {
@@ -37,7 +37,17 @@ describe("screen share capture presets", () => {
     expect(options.resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
     expect(options.contentHint).toBe("motion");
     expect(options.systemAudio).toBe("include");
-    expect(options.audio).toBe(true);
+    // APM off at capture time = Discord-grade stereo (research-based).
+    expect(options.audio).toEqual({
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: 2,
+      sampleRate: 48000,
+      restrictOwnAudio: true,
+      suppressLocalAudioPlayback: false,
+      voiceIsolation: false,
+    });
   });
 
   it("Movie mode publishes 6.5 Mbps with simulcast layers and stereo audio", () => {
