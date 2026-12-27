@@ -7,6 +7,7 @@ import { ScreenShareStage } from "./screen-share-stage";
 import { ChatMessagePacket, ScreenShareQualityMode } from "@/types";
 import { ParticipantNetworkTelemetry } from "@/hooks/use-network-telemetry";
 import { isMovieParticipant } from "@/lib/movie-stream";
+import type { ZoomerPresence } from "@/lib/viewing-options";
 
 interface ParticipantGridProps {
   localParticipant: Participant | undefined;
@@ -24,6 +25,11 @@ interface ParticipantGridProps {
   isMicEnabled?: boolean;
   onToggleMic?: () => void;
   onLeaveRoom?: () => void;
+  anyoneSpeaking?: boolean;
+  zoomers?: ZoomerPresence[];
+  onZoomPresence?: (isZoomed: boolean, scale: number) => void;
+  notificationPermission?: NotificationPermission | "unsupported";
+  onRequestNotifications?: () => void;
 }
 
 export function ParticipantGrid({
@@ -42,6 +48,11 @@ export function ParticipantGrid({
   isMicEnabled,
   onToggleMic,
   onLeaveRoom,
+  anyoneSpeaking,
+  zoomers,
+  onZoomPresence,
+  notificationPermission,
+  onRequestNotifications,
 }: ParticipantGridProps) {
   // Combine all active participants. The 🎬 Movie ingress is a
   // pseudo-participant: it belongs on the stage, never in the people
@@ -81,6 +92,11 @@ export function ParticipantGrid({
             isMicEnabled={isMicEnabled}
             onToggleMic={onToggleMic}
             onLeaveRoom={onLeaveRoom}
+            anyoneSpeaking={anyoneSpeaking}
+            zoomers={zoomers}
+            onZoomPresence={onZoomPresence}
+            notificationPermission={notificationPermission}
+            onRequestNotifications={onRequestNotifications}
           />
         </div>
 

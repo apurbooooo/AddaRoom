@@ -123,3 +123,17 @@ describe("validateDataPacket", () => {
     expect(validateDataPacket([{ type: "chat" }])).toBeNull();
   });
 });
+
+describe("zoom_presence packet validation", () => {
+  const valid = { type: "zoom_presence", senderId: "p1", senderName: "Rahim", isZoomed: true, scale: 2 };
+  it("accepts a well-formed zoom packet and strips unknown fields", () => {
+    expect(validateDataPacket({ ...valid, injected: "x" })).toEqual(valid);
+  });
+  it("rejects out-of-range scale and non-boolean state", () => {
+    expect(validateDataPacket({ ...valid, scale: 99 })).toBeNull();
+    expect(validateDataPacket({ ...valid, scale: 0.5 })).toBeNull();
+    expect(validateDataPacket({ ...valid, scale: Number.NaN })).toBeNull();
+    expect(validateDataPacket({ ...valid, isZoomed: "yes" })).toBeNull();
+    expect(validateDataPacket({ ...valid, senderId: "" })).toBeNull();
+  });
+});

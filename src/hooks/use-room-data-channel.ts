@@ -10,7 +10,9 @@ import {
   HandRaisePacket,
   HostCommandPacket,
   LiveKitDataPacket,
+  ZoomPresencePacket,
 } from "@/types";
+import { MAX_ZOOM_SCALE, ZOOM_PRESENCE_TTL_MS, pruneZoomers, type ZoomerPresence } from "@/lib/viewing-options";
 import { soundManager } from "@/lib/sound-effects";
 
 export interface ActiveReactionItem extends ReactionPacket {
@@ -99,12 +101,21 @@ const hostCommandPacketSchema = z.object({
     .optional(),
 });
 
+const zoomPresencePacketSchema = z.object({
+  type: z.literal("zoom_presence"),
+  senderId: idSchema,
+  senderName: nameSchema,
+  isZoomed: z.boolean(),
+  scale: z.number().finite().min(1).max(MAX_ZOOM_SCALE),
+});
+
 const dataPacketSchema = z.discriminatedUnion("type", [
   chatPacketSchema,
   reactionPacketSchema,
   typingPacketSchema,
   handRaisePacketSchema,
   hostCommandPacketSchema,
+  zoomPresencePacketSchema,
 ]);
 
 /**
@@ -186,6 +197,7 @@ export function useRoomDataChannel(
   const [kicked, setKicked] = useState(false);
   const [ended, setEnded] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [zoomers, setZoomers] = useState<ZoomerPresence[]>([]);
 
   const typingTimeouts = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const reactionTimeouts = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -195,6 +207,8 @@ export function useRoomDataChannel(
   const lastTypingSentAt = useRef(0);
   const typingActiveRef = useRef(false);
   const lastReactionSentAt = useRef(0);
+  const lastZoomSentAt = useRef(0);
+  const zoomStateSentRef = useRef(false);
   const onHostCommandRef = useRef(options?.onHostCommand);
   onHostCommandRef.current = options?.onHostCommand;
 
@@ -242,6 +256,7 @@ export function useRoomDataChannel(
         next.delete(identity);
         return next;
       });
+      setZoomers((prev) => (prev.some((z) => z.identity === identity) ? prev.filter((z) => z.identity !== identity) : prev));
     };
 
     const handleParticipantDisconnected = (participant?: { identity?: string }) => {
@@ -365,6 +380,23 @@ export function useRoomDataChannel(
           }
           break;
         }
+        case "zoom_presence": {
+          if (data.senderId === currentParticipantId) break;
+          setZoomers((prev) => {
+            const without = prev.filter((z) => z.identity !== data.senderId);
+            if (!data.isZoomed) return without.length === prev.length ? prev : without;
+            return [
+              ...without,
+              {
+                identity: data.senderId,
+                name: verifiedName,
+                scale: data.scale,
+                expiresAt: Date.now() + ZOOM_PRESENCE_TTL_MS,
+              },
+            ].slice(-10);
+          });
+          break;
+        }
         case "hand_raise": {
           setRaisedHands((prev) => {
             if (prev.has(data.senderId) === data.isRaised) return prev;
@@ -390,6 +422,15 @@ export function useRoomDataChannel(
       reactionTimeouts.current.clear();
     };
   }, [room, currentParticipantId, authorizedHostId, notifyIncoming, scheduleReactionRemoval]);
+
+  // Zoom presence expires without heartbeat (viewer closed tab, etc.).
+  useEffect(() => {
+    if (!zoomers.length) return;
+    const timer = setInterval(() => {
+      setZoomers((prev) => pruneZoomers(prev, Date.now()));
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [zoomers.length]);
 
   // Publish generic data packet via LiveKit. Returns false on failure so
   // callers can surface it instead of silently pretending delivery.
@@ -541,6 +582,28 @@ export function useRoomDataChannel(
     [publishPacket],
   );
 
+  // Zoom presence: state changes send immediately, heartbeats while
+  // zoomed are throttled to one packet per 4s. Unreliable delivery is
+  // fine — the heartbeat/expiry pair self-heals.
+  const sendZoomPresence = useCallback(
+    async (isZoomed: boolean, scale: number): Promise<boolean> => {
+      const now = Date.now();
+      const stateChanged = zoomStateSentRef.current !== isZoomed;
+      if (!stateChanged && now - lastZoomSentAt.current < 4000) return true;
+      zoomStateSentRef.current = isZoomed;
+      lastZoomSentAt.current = now;
+      const packet: ZoomPresencePacket = {
+        type: "zoom_presence",
+        senderId: currentParticipantId,
+        senderName: currentParticipantName,
+        isZoomed,
+        scale: Math.min(MAX_ZOOM_SCALE, Math.max(1, Number.isFinite(scale) ? scale : 1)),
+      };
+      return publishPacket(packet, false);
+    },
+    [currentParticipantId, currentParticipantName, publishPacket],
+  );
+
   const clearSendError = useCallback(() => setSendError(null), []);
 
   return {
@@ -557,5 +620,7 @@ export function useRoomDataChannel(
     sendTyping,
     toggleHandRaise,
     sendHostBroadcast,
+    zoomers,
+    sendZoomPresence,
   };
 }

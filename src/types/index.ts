@@ -144,12 +144,21 @@ export interface HostCommandPacket {
   payload?: HostCommandPayload;
 }
 
+export interface ZoomPresencePacket {
+  type: "zoom_presence";
+  senderId: string;
+  senderName: string;
+  isZoomed: boolean;
+  scale: number;
+}
+
 export type LiveKitDataPacket =
   | ChatMessagePacket
   | ReactionPacket
   | TypingPacket
   | HandRaisePacket
-  | HostCommandPacket;
+  | HostCommandPacket
+  | ZoomPresencePacket;
 
 export interface NetworkTelemetryPacket {
   type: "network_telemetry";

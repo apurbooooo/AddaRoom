@@ -1,10 +1,22 @@
 "use client";
 
 import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
-import { ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
+import { OVERLAY_CONFIG_KEY, ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
 import { ChatMessagePacket, OverlayChatConfig, ScreenShareQualityMode } from "@/types";
 import { Participant, Track, TrackPublication } from "livekit-client";
-import { ChevronUp, Maximize2, Mic, MicOff, Minimize2, MessageSquare, Monitor, MonitorUp, PhoneOff, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import { Bell, ChevronUp, Maximize2, Mic, MicOff, Minimize2, MessageSquare, Monitor, MonitorUp, PhoneOff, Search, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
+import {
+    MESSAGE_DUCK_MS,
+    ZOOM_HEARTBEAT_MS,
+    clampZoomScale,
+    duckTargetVolume,
+    isZoomedIn,
+    loadViewingOptions,
+    rampVolume,
+    saveViewingOptions,
+    type ViewingOptions,
+    type ZoomerPresence,
+} from "@/lib/viewing-options";
 import { fullscreenStrategy } from "@/lib/mobile-support";
 import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "./share-quality-picker";
@@ -29,6 +41,15 @@ interface ScreenShareStageProps {
     isMicEnabled?: boolean;
     onToggleMic?: () => void;
     onLeaveRoom?: () => void;
+    /** Anyone (incl. self) speaking on mic — drives voice ducking. */
+    anyoneSpeaking?: boolean;
+    /** Viewers currently zoomed into this share (shown to the sharer). */
+    zoomers?: ZoomerPresence[];
+    /** Report local zoom state so the sharer can see it. */
+    onZoomPresence?: (isZoomed: boolean, scale: number) => void;
+    /** Browser-notification permission state + request (sharer alerts). */
+    notificationPermission?: NotificationPermission | "unsupported";
+    onRequestNotifications?: () => void;
 }
 
 export function ScreenShareStage({
@@ -47,6 +68,11 @@ export function ScreenShareStage({
     isMicEnabled,
     onToggleMic,
     onLeaveRoom,
+    anyoneSpeaking = false,
+    zoomers = [],
+    onZoomPresence,
+    notificationPermission = "unsupported",
+    onRequestNotifications,
 }: ScreenShareStageProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -60,6 +86,18 @@ export function ScreenShareStage({
     const [actualResolution, setActualResolution] = useState<{ width: number; height: number } | null>(null);
     const [isMuted, setIsMuted] = useState(false);
     const [showOverlaySettings, setShowOverlaySettings] = useState(false);
+    const [showOptions, setShowOptions] = useState(false);
+    const [viewingOptions, setViewingOptions] = useState<ViewingOptions>(() => loadViewingOptions());
+    const [zoom, setZoom] = useState<{ scale: number; x: number; y: number }>({ scale: 1, x: 0, y: 0 });
+    const zoomRef = useRef(zoom);
+    zoomRef.current = zoom;
+    const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+    const pinchRef = useRef<{ distance: number; scale: number } | null>(null);
+    const panRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
+    const lastTapRef = useRef(0);
+    const speechEndedAtRef = useRef<number | null>(null);
+    const messageDuckUntilRef = useRef<number | null>(null);
+    const seenMessageCountRef = useRef<number | null>(null);
     const [showChat, setShowChat] = useState(false);
     const [showQualityPicker, setShowQualityPicker] = useState(false);
     const [chatText, setChatText] = useState("");
@@ -166,6 +204,136 @@ export function ScreenShareStage({
             clearInterval(timer);
         };
     }, [participant, isLocal, renderLiveVideo]);
+
+    const updateViewingOptions = (updates: Partial<ViewingOptions>) => {
+        setViewingOptions((prev) => {
+            const next = { ...prev, ...updates };
+            saveViewingOptions(next);
+            return next;
+        });
+    };
+
+    // Voice ducking hangover tracking.
+    const wasSpeakingRef = useRef(false);
+    useEffect(() => {
+        if (anyoneSpeaking) speechEndedAtRef.current = null;
+        else if (wasSpeakingRef.current) speechEndedAtRef.current = Date.now();
+        wasSpeakingRef.current = anyoneSpeaking;
+    }, [anyoneSpeaking]);
+
+    // Message ducking: a new message from someone else briefly lowers
+    // the stream (the pop sound itself is played by the data channel,
+    // respecting notification preferences).
+    useEffect(() => {
+        if (seenMessageCountRef.current === null) {
+            seenMessageCountRef.current = messages.length;
+            return;
+        }
+        if (messages.length > seenMessageCountRef.current) {
+            const latest = messages[messages.length - 1];
+            if (latest && latest.senderId !== currentParticipantId) {
+                messageDuckUntilRef.current = Date.now() + MESSAGE_DUCK_MS;
+            }
+        }
+        seenMessageCountRef.current = messages.length;
+    }, [messages, currentParticipantId]);
+
+    // Smoothly ramp share-audio volume toward the ducking target.
+    // Manual mute (isMuted) always wins via the muted attribute.
+    useEffect(() => {
+        if (isLocal) return;
+        let frame = 0;
+        let last = performance.now();
+        const tick = (now: number) => {
+            const audio = audioRef.current;
+            if (audio) {
+                const target = duckTargetVolume({
+                    options: viewingOptions,
+                    speaking: anyoneSpeaking,
+                    speechEndedAt: speechEndedAtRef.current,
+                    messageDuckUntil: messageDuckUntilRef.current,
+                    now: Date.now(),
+                });
+                audio.volume = rampVolume(audio.volume, target, now - last);
+            }
+            last = now;
+            frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(frame);
+    }, [isLocal, viewingOptions, anyoneSpeaking]);
+
+    // Report zoom presence to the sharer: immediately on threshold
+    // crossing, heartbeat while zoomed, clear on unmount.
+    const zoomedIn = isZoomedIn(zoom.scale);
+    useEffect(() => {
+        if (isLocal || !onZoomPresence) return;
+        onZoomPresence(zoomedIn, zoomRef.current.scale);
+        if (!zoomedIn) return;
+        const timer = setInterval(() => onZoomPresence(true, zoomRef.current.scale), ZOOM_HEARTBEAT_MS);
+        return () => clearInterval(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [zoomedIn, isLocal]);
+    useEffect(() => () => { if (!isLocal) onZoomPresence?.(false, 1); }, [isLocal, onZoomPresence]);
+
+    const resetZoom = () => setZoom({ scale: 1, x: 0, y: 0 });
+
+    // Pinch zoom + pan + double-tap on the stage video; wheel zoom on
+    // desktop. Transform-only, so the stream itself is untouched.
+    const handleZoomPointerDown = (event: React.PointerEvent) => {
+        if (!renderLiveVideo || isLocal) return;
+        pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointersRef.current.size === 2) {
+            const [a, b] = [...pointersRef.current.values()];
+            pinchRef.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale: zoomRef.current.scale };
+            panRef.current = null;
+        } else if (pointersRef.current.size === 1) {
+            panRef.current = { startX: event.clientX, startY: event.clientY, originX: zoomRef.current.x, originY: zoomRef.current.y, moved: false };
+            const now = Date.now();
+            if (now - lastTapRef.current < 320) {
+                if (isZoomedIn(zoomRef.current.scale)) resetZoom();
+                else setZoom({ scale: 2, x: 0, y: 0 });
+                lastTapRef.current = 0;
+            } else {
+                lastTapRef.current = now;
+            }
+        }
+    };
+    const handleZoomPointerMove = (event: React.PointerEvent) => {
+        if (!pointersRef.current.has(event.pointerId)) return;
+        pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (pointersRef.current.size === 2 && pinchRef.current) {
+            const [a, b] = [...pointersRef.current.values()];
+            const distance = Math.hypot(a.x - b.x, a.y - b.y);
+            if (pinchRef.current.distance > 0) {
+                const scale = clampZoomScale(pinchRef.current.scale * (distance / pinchRef.current.distance));
+                setZoom((prev) => ({ scale, x: scale <= 1 ? 0 : prev.x, y: scale <= 1 ? 0 : prev.y }));
+            }
+        } else if (panRef.current && isZoomedIn(zoomRef.current.scale)) {
+            const dx = event.clientX - panRef.current.startX;
+            const dy = event.clientY - panRef.current.startY;
+            if (Math.abs(dx) + Math.abs(dy) > 6) panRef.current.moved = true;
+            if (panRef.current.moved) {
+                const limit = 400 * zoomRef.current.scale;
+                setZoom((prev) => ({
+                    ...prev,
+                    x: Math.max(-limit, Math.min(limit, panRef.current!.originX + dx)),
+                    y: Math.max(-limit, Math.min(limit, panRef.current!.originY + dy)),
+                }));
+            }
+        }
+    };
+    const handleZoomPointerEnd = (event: React.PointerEvent) => {
+        pointersRef.current.delete(event.pointerId);
+        if (pointersRef.current.size < 2) pinchRef.current = null;
+        if (pointersRef.current.size === 0) panRef.current = null;
+    };
+    const handleZoomWheel = (event: React.WheelEvent) => {
+        if (!renderLiveVideo || isLocal) return;
+        if (!event.ctrlKey && !event.metaKey && !isZoomedIn(zoomRef.current.scale)) return;
+        const scale = clampZoomScale(zoomRef.current.scale * (event.deltaY < 0 ? 1.1 : 0.9));
+        setZoom((prev) => ({ scale, x: scale <= 1 ? 0 : prev.x, y: scale <= 1 ? 0 : prev.y }));
+    };
 
     // Handle Fullscreen: native where available, pseudo-fullscreen
     // (fixed stage) on iOS Safari and as the catch fallback, so the
@@ -283,7 +451,19 @@ export function ScreenShareStage({
             }`}
         >
             {renderLiveVideo ? (
-                <video ref={videoRef} autoPlay playsInline muted={isLocal} className="w-full h-full object-contain" />
+                <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted={isLocal}
+                    className="w-full h-full object-contain touch-none"
+                    style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
+                    onPointerDown={handleZoomPointerDown}
+                    onPointerMove={handleZoomPointerMove}
+                    onPointerUp={handleZoomPointerEnd}
+                    onPointerCancel={handleZoomPointerEnd}
+                    onWheel={handleZoomWheel}
+                />
             ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,#12202a_0%,#070707_70%)] px-6 text-center">
                     <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-brand/30 bg-brand/10 text-brand">
@@ -347,15 +527,16 @@ export function ScreenShareStage({
                         <MessageSquare className="w-4 h-4" />
                         {unreadCount > 0 && !showChat && <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-brand text-black text-[9px] font-bold flex items-center justify-center">{unreadCount > 9 ? "9+" : unreadCount}</span>}
                     </button>
-                    {/* Overlay settings button */}
+                    {/* Viewing options: ducking, chat overlay, notifications */}
                     <button
-                        onClick={() => setShowOverlaySettings(true)}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-xs font-medium text-slate-200 transition-colors shadow-lg"
-                        title="Configure Live Screen Chat Overlay"
-                        aria-label="Configure live screen chat overlay"
+                        onClick={() => setShowOptions((visible) => !visible)}
+                        className="flex min-h-11 items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-xs font-medium text-slate-200 transition-colors shadow-lg"
+                        title="Viewing options"
+                        aria-label="Viewing options"
+                        aria-expanded={showOptions}
                     >
                         <Sliders className="w-3.5 h-3.5 text-violet-300" />
-                        <span className="hidden md:inline">Chat Overlay</span>
+                        <span className="hidden md:inline">Options</span>
                     </button>
 
                     {/* Screen Audio mute toggle if remote */}
@@ -454,6 +635,96 @@ export function ScreenShareStage({
                     Only the first screen share is shown. Also sharing: {additionalSharerNames.join(", ")}.
                 </p>
             )}
+            {!isLocal && zoomedIn && (
+                <div className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                    <Search className="h-3.5 w-3.5 text-brand" aria-hidden />
+                    {Math.round(zoom.scale * 100)}%
+                    <button onClick={resetZoom} className="rounded-full bg-white/10 px-2 py-0.5 hover:bg-white/20" aria-label="Reset zoom">
+                        Reset
+                    </button>
+                </div>
+            )}
+
+            {isLocal && zoomers.length > 0 && (
+                <div className="absolute left-[max(0.75rem,env(safe-area-inset-left,0px))] top-16 z-40 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5" role="status" aria-label="Viewers zooming in">
+                    {zoomers.map((zoomer) => (
+                        <span key={zoomer.identity} className="flex items-center gap-1.5 rounded-xl border border-brand/30 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                            <Search className="h-3.5 w-3.5 text-brand" aria-hidden />
+                            {zoomer.name} is zooming in
+                        </span>
+                    ))}
+                </div>
+            )}
+
+            {showOptions && (
+                <section
+                    className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-[60] w-[min(20rem,calc(100%-1.5rem))] rounded-2xl border border-white/15 bg-black/90 p-4 shadow-2xl backdrop-blur-xl"
+                    aria-label="Viewing options"
+                >
+                    <header className="mb-3 flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-white">Options</h3>
+                        <button onClick={() => setShowOptions(false)} className="grid min-h-11 min-w-11 place-items-center rounded-xl border border-white/15 bg-white/10 text-gray-100 hover:bg-white/20" aria-label="Close options">
+                            <X className="h-5 w-5" />
+                        </button>
+                    </header>
+                    <div className="space-y-2">
+                        <OptionToggle
+                            label="Lower stream when someone speaks"
+                            description="Movie sound dips while anyone talks on mic, then comes back."
+                            checked={viewingOptions.voiceDucking}
+                            onChange={(checked) => updateViewingOptions({ voiceDucking: checked })}
+                        />
+                        <OptionToggle
+                            label="Lower stream on chat message"
+                            description="Stream dips briefly with a pop when a message arrives."
+                            checked={viewingOptions.messageDucking}
+                            onChange={(checked) => updateViewingOptions({ messageDucking: checked })}
+                        />
+                        <OptionToggle
+                            label="Chat overlay on stream"
+                            description="Floating messages over the shared screen."
+                            checked={overlayConfig.enabled}
+                            onChange={(checked) => setOverlayConfig((prev) => {
+                                const next = { ...prev, enabled: checked };
+                                try { localStorage.setItem(OVERLAY_CONFIG_KEY, JSON.stringify(next)); } catch {}
+                                return next;
+                            })}
+                        />
+                        <button
+                            onClick={() => { setShowOptions(false); setShowOverlaySettings(true); }}
+                            className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-left text-xs font-semibold text-slate-200 hover:bg-white/10"
+                        >
+                            Chat overlay style…
+                        </button>
+                        <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                                <Bell className="h-3.5 w-3.5 text-brand" aria-hidden /> Message notifications
+                            </p>
+                            <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                                {notificationPermission === "granted"
+                                    ? "On — chat messages notify you while sharing or when this tab is hidden."
+                                    : notificationPermission === "denied"
+                                      ? "Blocked in browser settings. Allow notifications for this site to get chat alerts while sharing."
+                                      : notificationPermission === "unsupported"
+                                        ? "Not available in this browser (iPhone home-screen apps can't show these yet). Messages still appear in the room."
+                                        : "Get a browser notification for chat messages while you share your screen or watch in another app."}
+                            </p>
+                            {notificationPermission === "default" && onRequestNotifications && (
+                                <button
+                                    onClick={onRequestNotifications}
+                                    className="mt-2 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-black hover:opacity-90"
+                                >
+                                    Enable notifications
+                                </button>
+                            )}
+                        </div>
+                        {!isLocal && (
+                            <p className="px-1 text-[11px] text-slate-400">Pinch or double-tap the stream to zoom in.</p>
+                        )}
+                    </div>
+                </section>
+            )}
+
             {isLocal && onChangeQualityMode && (
                 <div className="absolute bottom-3 left-3 z-40">
                     {showQualityPicker && (
@@ -507,5 +778,36 @@ export function ScreenShareStage({
                 onChange={updates => setOverlayConfig(prev => ({ ...prev, ...updates }))}
             />
         </div>
+    );
+}
+
+function OptionToggle({
+    label,
+    description,
+    checked,
+    onChange,
+}: {
+    label: string;
+    description: string;
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+}) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={label}
+            onClick={() => onChange(!checked)}
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-left hover:bg-white/10"
+        >
+            <span>
+                <span className="block text-xs font-semibold text-slate-100">{label}</span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-300">{description}</span>
+            </span>
+            <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${checked ? "bg-brand text-black" : "bg-white/10 text-slate-300"}`}>
+                {checked ? "ON" : "OFF"}
+            </span>
+        </button>
     );
 }

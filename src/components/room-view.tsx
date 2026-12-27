@@ -53,6 +53,7 @@ import { clearRoomSession, saveRoomSession } from "@/lib/session-storage";
 import { soundManager } from "@/lib/sound-effects";
 import { fetchWithTimeout, isFetchTimeoutError, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 import { selectIncomingMessages } from "@/lib/chat-notifications";
+import { shouldShowBrowserNotification, truncateNotificationBody } from "@/lib/viewing-options";
 import { RoomNotificationToast, RoomNotification } from "@/components/room/room-notification-toast";
 import { capRoomNotifications, getRoomNotificationExpiry } from "@/lib/room-notifications";
 import { removeRoomToast, upsertRoomToast, type RoomToast } from "@/lib/room-toasts";
@@ -314,6 +315,18 @@ export function RoomView({
   const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [isVideoEnabled, setIsVideoEnabled] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
+    () => (typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported"),
+  );
+  const requestNotifications = useCallback(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotificationPermission("unsupported");
+      return;
+    }
+    void Notification.requestPermission()
+      .then((permission) => setNotificationPermission(permission))
+      .catch(() => setNotificationPermission(Notification.permission));
+  }, []);
   const [qualityMode, setQualityMode] = useState<ScreenShareQualityMode>(() => loadShareQualityMode());
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   // Device prefs written by the pre-join UI; applied on join and kept in
@@ -702,6 +715,8 @@ export function RoomView({
     sendTyping,
     toggleHandRaise,
     sendHostBroadcast,
+    zoomers,
+    sendZoomPresence,
   } = useRoomDataChannel(
     room ?? undefined,
     session.participantId,
@@ -802,6 +817,34 @@ export function RoomView({
       if (oldest === undefined) break;
       notifiedMessageIds.current.delete(oldest);
     }
+    // Browser notification for the sharer watching in another app
+    // (VLC etc.) or anyone with the tab hidden. No service-worker
+    // push: this only fires while the room tab is alive.
+    for (const message of newRemoteMessages) {
+      const supported = typeof window !== "undefined" && "Notification" in window;
+      if (
+        shouldShowBrowserNotification({
+          supported,
+          permission: supported ? Notification.permission : "unsupported",
+          masterEnabled: soundManager.isEnabled(),
+          chatEnabled: soundManager.isChatEnabled(),
+          fromOther: message.senderId !== session.participantId,
+          documentHidden: typeof document !== "undefined" && document.hidden,
+          isSharing: isScreenSharing,
+        })
+      ) {
+        try {
+          const notification = new Notification(message.senderName, {
+            body: truncateNotificationBody(message.text),
+            tag: `addaroom-chat-${message.id}`,
+          });
+          notification.onclick = () => {
+            window.focus();
+            notification.close();
+          };
+        } catch { /* notifications are best-effort */ }
+      }
+    }
     if (isChatVisible) return;
     setUnreadCount((prev) => prev + newRemoteMessages.length);
     setRoomNotifications((previous) =>
@@ -817,7 +860,7 @@ export function RoomView({
         })),
       ]),
     );
-  }, [messages, isChatVisible, session.participantId]);
+  }, [messages, isChatVisible, session.participantId, isScreenSharing]);
 
   useEffect(() => {
     const timers = roomNotifications.map((notification) => {
@@ -1601,6 +1644,9 @@ export function RoomView({
       }
       try {
         if (next) {
+          // Ask once, in the click gesture, so chat messages can
+          // notify the sharer while they watch in another app.
+          if (notificationPermission === "default") requestNotifications();
           const opts = getScreenShareOptions(qualityMode);
           await room.localParticipant.setScreenShareEnabled(
             true,
@@ -2459,7 +2505,7 @@ export function RoomView({
                 <MediaStage currentItem={mediaQueue.currentItem} isPlaying={mediaQueue.isPlaying} currentTime={mediaQueue.currentTime} isHost={mediaQueue.canControlCurrentItem} canAddMedia={true} onPlay={mediaQueue.play} onPause={mediaQueue.pause} onSeek={mediaQueue.seek} onEnded={mediaQueue.nextItem} onOpenAddMedia={() => setIsAddMediaOpen(true)} onTimeUpdate={mediaQueue.setCurrentTime} />
               </section>
               <section className="h-28 sm:h-32 flex-shrink-0 border-t border-[#222]">
-                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} isMicEnabled={isMicEnabled} onToggleMic={handleToggleMic} onLeaveRoom={handleLeaveRoom} />
+                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} isMicEnabled={isMicEnabled} onToggleMic={handleToggleMic} onLeaveRoom={handleLeaveRoom} anyoneSpeaking={speakingParticipantIds.length > 0} zoomers={zoomers} onZoomPresence={sendZoomPresence} notificationPermission={notificationPermission} onRequestNotifications={requestNotifications} />
               </section>
             </>
           ) : <ParticipantGrid
@@ -2478,6 +2524,11 @@ export function RoomView({
             isMicEnabled={isMicEnabled}
             onToggleMic={handleToggleMic}
             onLeaveRoom={handleLeaveRoom}
+            anyoneSpeaking={speakingParticipantIds.length > 0}
+            zoomers={zoomers}
+            onZoomPresence={sendZoomPresence}
+            notificationPermission={notificationPermission}
+            onRequestNotifications={requestNotifications}
           />}
 
           {screenAudioAvailable === true && isScreenSharing && (
