@@ -40,8 +40,9 @@ describe("screen share capture presets", () => {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
-      channelCount: { ideal: 2 },
-      sampleRate: { ideal: 48000 },
+      voiceIsolation: false,
+      channelCount: 2,
+      suppressLocalAudioPlayback: false,
     });
   });
 
@@ -57,7 +58,7 @@ describe("screen share capture presets", () => {
       [640, 360],
       [1280, 720],
     ]);
-    expect(publish?.audioPreset?.maxBitrate).toBe(192_000);
+    expect(publish?.audioPreset?.maxBitrate).toBe(256_000);
     expect(publish?.forceStereo).toBe(true);
     expect(publish?.dtx).toBe(false);
     expect(publish?.red).toBe(false);
@@ -65,7 +66,7 @@ describe("screen share capture presets", () => {
 
   it("Auto still publishes clean stereo audio (DTX/RED off)", () => {
     const publish = getScreenSharePublishOptions("auto");
-    expect(publish?.audioPreset?.maxBitrate).toBe(192_000);
+    expect(publish?.audioPreset?.maxBitrate).toBe(256_000);
     expect(publish?.forceStereo).toBe(true);
     expect(publish?.dtx).toBe(false);
     expect(publish?.red).toBe(false);

@@ -40,7 +40,7 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
+import { describeShareAudio, getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -1674,6 +1674,11 @@ export function RoomView({
             Track.Source.ScreenShareAudio,
           );
           setScreenAudioAvailable(!!audioPublication?.track);
+          if (audioPublication?.track) {
+            // Tell the encoder this is music/movie audio, not speech.
+            try { audioPublication.track.mediaStreamTrack.contentHint = "music"; } catch {}
+            pushToast("success", describeShareAudio(audioPublication.track.mediaStreamTrack.getSettings()), "screen-share-audio");
+          }
           if (!audioPublication?.track) {
             pushToast(
               "error",

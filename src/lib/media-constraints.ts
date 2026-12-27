@@ -83,9 +83,13 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
     echoCancellation: false,
     noiseSuppression: false,
     autoGainControl: false,
-    channelCount: { ideal: 2 },
-    sampleRate: { ideal: 48000 },
-  };
+    // Never voice-isolate share audio: it strips music/background sound,
+    // leaving call-like voice only.
+    voiceIsolation: false,
+    // Plain 2 (not {ideal}) so LiveKit's stereo detection sees it.
+    channelCount: 2,
+    suppressLocalAudioPlayback: false,
+  } as unknown as MediaTrackConstraints;
   const systemAudio = "include" as const;
 
   switch (mode) {
@@ -175,7 +179,7 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 3_000_000, 60),
         ],
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -189,7 +193,7 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 2_500_000, 30),
         ],
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -203,7 +207,7 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 2_500_000, 30),
         ],
         degradationPreference: "maintain-resolution",
-        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -233,7 +237,7 @@ export function getScreenSharePublishOptions(
     default:
       // Even Auto keeps clean stereo audio publishing.
       return {
-        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        audioPreset: { maxBitrate: 256_000, priority: "high" },
         forceStereo: true,
         dtx: false,
         red: false,
@@ -246,4 +250,12 @@ export function isFirefoxBrowser(
   ua: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): boolean {
   return /firefox|fxios/i.test(ua);
+}
+
+/** Human label for the captured share-audio track, for sharer feedback. */
+export function describeShareAudio(settings: { channelCount?: number; sampleRate?: number } | null | undefined): string {
+  if (!settings) return "Share sound: on";
+  const channels = settings.channelCount === 2 ? "stereo" : settings.channelCount === 1 ? "mono" : "audio";
+  const rate = settings.sampleRate ? ` ${Math.round(settings.sampleRate / 1000)}kHz` : "";
+  return `Share sound: ${channels}${rate} ✓`;
 }
