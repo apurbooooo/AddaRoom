@@ -88,7 +88,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center safe-area-dialog bg-black/80 backdrop-blur-sm animate-in fade-in duration-150" {...modal.backdropProps}>
       {showPreview && <PreJoinPreview displayName={hostName.trim()} roomTitle={title.trim()} onJoin={completeCreate} onCancel={() => setShowPreview(false)} />}
-      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Create a room" className="relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white">
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Create a room" className="relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto scrollable-panel rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white">
         <button
           onClick={onClose}
           aria-label="Close create room dialog"

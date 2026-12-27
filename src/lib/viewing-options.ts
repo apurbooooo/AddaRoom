@@ -144,3 +144,78 @@ export function truncateNotificationBody(text: string, maxChars = 140): string {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars - 1)}…`;
 }
+
+// ---- Stage zoom geometry ----
+// Transform is `translate(x, y) scale(scale)` with origin at the stage
+// center, over a letterboxed (object-contain) video. Pan is clamped so
+// the scaled content always covers the stage: no black gaps, no stuck
+// offsets. At scale ~1 everything snaps back to exactly centered.
+
+export interface ZoomTransform {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+export interface ZoomBounds {
+  /** Stage (container) size in px. */
+  containerWidth: number;
+  containerHeight: number;
+  /** Letterboxed video content size in px at scale 1. */
+  contentWidth: number;
+  contentHeight: number;
+}
+
+/** object-contain content rect size for a video inside a container. */
+export function letterboxedContentSize(
+  containerWidth: number,
+  containerHeight: number,
+  videoWidth: number,
+  videoHeight: number,
+): { contentWidth: number; contentHeight: number } {
+  if (containerWidth <= 0 || containerHeight <= 0) return { contentWidth: 0, contentHeight: 0 };
+  if (videoWidth <= 0 || videoHeight <= 0) {
+    return { contentWidth: containerWidth, contentHeight: containerHeight };
+  }
+  const fit = Math.min(containerWidth / videoWidth, containerHeight / videoHeight);
+  return { contentWidth: videoWidth * fit, contentHeight: videoHeight * fit };
+}
+
+/** Clamp scale + pan to bounds; snap to identity near scale 1. */
+export function clampZoomTransform(zoom: ZoomTransform, bounds: ZoomBounds): ZoomTransform {
+  const scale = clampZoomScale(zoom.scale);
+  if (scale <= 1.001 || bounds.containerWidth <= 0 || bounds.containerHeight <= 0) {
+    return { scale: 1, x: 0, y: 0 };
+  }
+  const maxX = Math.max(0, (bounds.contentWidth * scale - bounds.containerWidth) / 2);
+  const maxY = Math.max(0, (bounds.contentHeight * scale - bounds.containerHeight) / 2);
+  return {
+    scale,
+    x: Math.min(maxX, Math.max(-maxX, Number.isFinite(zoom.x) ? zoom.x : 0)),
+    y: Math.min(maxY, Math.max(-maxY, Number.isFinite(zoom.y) ? zoom.y : 0)),
+  };
+}
+
+/**
+ * Zoom to nextScale keeping the content point under the focal point
+ * (relative to stage center) stationary, then clamp pan to bounds.
+ */
+export function zoomAtPoint(
+  zoom: ZoomTransform,
+  nextScale: number,
+  focalX: number,
+  focalY: number,
+  bounds: ZoomBounds,
+): ZoomTransform {
+  const scale = clampZoomScale(nextScale);
+  if (scale <= 1.001) return { scale: 1, x: 0, y: 0 };
+  const ratio = scale / clampZoomScale(zoom.scale);
+  return clampZoomTransform(
+    {
+      scale,
+      x: focalX - (focalX - zoom.x) * ratio,
+      y: focalY - (focalY - zoom.y) * ratio,
+    },
+    bounds,
+  );
+}

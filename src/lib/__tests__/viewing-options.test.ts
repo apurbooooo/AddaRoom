@@ -10,6 +10,9 @@ import {
   rampVolume,
   shouldShowBrowserNotification,
   truncateNotificationBody,
+  clampZoomTransform,
+  letterboxedContentSize,
+  zoomAtPoint,
 } from "@/lib/viewing-options";
 
 const bothOn = { voiceDucking: true, messageDucking: true };
@@ -101,5 +104,29 @@ describe("shouldShowBrowserNotification", () => {
   it("truncates long bodies", () => {
     expect(truncateNotificationBody("hi  there")).toBe("hi there");
     expect(truncateNotificationBody("x".repeat(200)).length).toBe(140);
+  });
+});
+
+describe("stage zoom geometry", () => {
+  const bounds = { containerWidth: 800, containerHeight: 400, contentWidth: 711, contentHeight: 400 };
+  it("letterboxes 16:9 video into a wider stage", () => {
+    expect(letterboxedContentSize(800, 400, 1920, 1080)).toEqual({ contentWidth: 711.1111111111111, contentHeight: 400 });
+    expect(letterboxedContentSize(400, 800, 1920, 1080).contentWidth).toBe(400);
+    expect(letterboxedContentSize(800, 400, 0, 0)).toEqual({ contentWidth: 800, contentHeight: 400 });
+  });
+  it("snaps to identity at scale 1 and clamps pan to content edges", () => {
+    expect(clampZoomTransform({ scale: 1, x: 300, y: -200 }, bounds)).toEqual({ scale: 1, x: 0, y: 0 });
+    const clamped = clampZoomTransform({ scale: 2, x: 9999, y: -9999 }, bounds);
+    expect(clamped.x).toBeCloseTo((711 * 2 - 800) / 2);
+    expect(clamped.y).toBeCloseTo(-200);
+    // Content narrower than stage at this scale: no horizontal pan room.
+    expect(clampZoomTransform({ scale: 1.05, x: 100, y: 0 }, bounds).x).toBe(0);
+  });
+  it("zooms around the focal point and resets cleanly", () => {
+    const zoomed = zoomAtPoint({ scale: 1, x: 0, y: 0 }, 2, 100, 0, bounds);
+    expect(zoomed.scale).toBe(2);
+    expect(zoomed.x).toBe(-100); // focal content point stays put
+    expect(zoomAtPoint(zoomed, 1, 100, 0, bounds)).toEqual({ scale: 1, x: 0, y: 0 });
+    expect(zoomAtPoint(zoomed, 99, 0, 0, bounds).scale).toBe(4);
   });
 });

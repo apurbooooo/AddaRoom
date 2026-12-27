@@ -279,7 +279,7 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
         ref={modal.dialogRef}
         {...modal.dialogProps}
         aria-label={`Join ${roomTitle}`}
-        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl"
+        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto scrollable-panel bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl"
       >
         <div className="p-4 border-b border-[#2a2a2a]">
           <p className="text-xs text-gray-300">Joining</p>

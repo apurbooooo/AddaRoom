@@ -165,6 +165,9 @@ function AnchoredPopover({
               width: position.width,
               maxHeight: position.maxHeight,
               overflowY: "auto",
+              overscrollBehavior: "contain",
+              WebkitOverflowScrolling: "touch",
+              touchAction: "pan-y",
               zIndex: 60,
             }
           : { position: "fixed", left: 0, bottom: 0, visibility: "hidden", zIndex: 60 }
@@ -953,7 +956,7 @@ export function RoomControlBar({
             </div>
 
             {/* Scrollable Content */}
-            <div className="p-4 space-y-4 overflow-y-auto min-h-0 text-xs">
+            <div className="p-4 space-y-4 overflow-y-auto scrollable-panel min-h-0 text-xs">
               {/* Audio & Noise Reduction Section */}
               <div className="space-y-2.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">

@@ -49,7 +49,12 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; background: var(--night); }
+html { scroll-behavior: smooth; background: var(--night); touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+/* Panels/sheets/dialogs scroll internally with momentum and never
+   chain-scroll the page behind them (mobile landscape especially). */
+.scrollable-panel { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+/* Prevent iOS focus auto-zoom: form fields at least 16px on touch. */
+@media (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
 /* Installed-PWA / notched-phone safe areas (viewport-fit=cover +
    black-translucent status bar overlay the page on iOS). Every fixed
    or edge-anchored surface pads by the insets so clock/battery/home
@@ -70,6 +75,7 @@ html { scroll-behavior: smooth; background: var(--night); }
 .safe-area-page { padding-top: max(1.5rem, var(--safe-top)); padding-bottom: max(1.5rem, var(--safe-bottom)); padding-left: max(1.5rem, var(--safe-left)); padding-right: max(1.5rem, var(--safe-right)); }
 body {
   margin: 0;
+  touch-action: manipulation;
   overflow-x: hidden;
   background: var(--night);
   color: var(--text);

@@ -28,7 +28,7 @@ export function RoomSidebarLeft({
 
   return (
     <aside
-      className={`w-64 flex-col flex-shrink-0 bg-[#111111] border-r border-[#1a1a1a] overflow-y-auto ${className}`}
+      className={`w-64 flex-col flex-shrink-0 bg-[#111111] border-r border-[#1a1a1a] overflow-y-auto scrollable-panel ${className}`}
     >
       {/* Hidden below lg: the mobile drawer supplies its own header, so only one shows. */}
       <div className="p-4 border-b border-[#1a1a1a] max-lg:hidden">

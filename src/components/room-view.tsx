@@ -2618,7 +2618,7 @@ export function RoomView({
                     <X className="w-5 h-5" />
                   </button>
                 </div>
-                <div className="flex-1 min-h-0 overflow-y-auto">
+                <div className="flex-1 min-h-0 overflow-y-auto scrollable-panel">
                   {mobileDrawer === "participants" ? (
                     <RoomSidebarLeft
                       participants={rosterParticipants}
@@ -2626,7 +2626,7 @@ export function RoomView({
                       speakingParticipantIds={speakingParticipantIds}
                       networkMetrics={networkMetrics}
                       microphoneStates={liveKitMicrophoneStates}
-                      className="!w-full !border-r-0 !overflow-y-auto"
+                      className="!w-full !border-r-0 !overflow-y-auto scrollable-panel"
                     />
                   ) : mobileDrawer === "queue" ? (
                     <MediaQueuePanel

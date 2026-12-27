@@ -101,7 +101,7 @@ export function ParticipantGrid({
         </div>
 
         {/* Compact Participant Strip */}
-        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2 max-md:landscape:hidden">
+        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto scrollable-panel max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2 max-md:landscape:hidden">
           {humanParticipants.map((p) => (
             <div
               key={p.identity}
@@ -133,7 +133,7 @@ export function ParticipantGrid({
   }
 
   return (
-    <div className="participant-grid-canvas flex-1 min-h-0 overflow-y-auto p-2 sm:p-4 lg:p-6">
+    <div className="participant-grid-canvas flex-1 min-h-0 overflow-y-auto scrollable-panel p-2 sm:p-4 lg:p-6">
       <div className={`grid gap-3 sm:gap-4 h-full min-h-full max-w-[1440px] mx-auto ${gridClasses} auto-rows-fr`}>
           {humanParticipants.map((p) => (
           <div key={p.identity} className="w-full h-full min-h-[190px] sm:min-h-[240px] lg:min-h-[280px] rounded-3xl bg-[#0d0d0d] p-1 shadow-xl shadow-black/30">

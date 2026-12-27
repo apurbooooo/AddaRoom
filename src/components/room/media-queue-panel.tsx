@@ -54,7 +54,7 @@ export function MediaQueuePanel({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-1 p-2">
+      <div className="flex-1 overflow-y-auto scrollable-panel space-y-1 p-2">
         {queue.length === 0 ? (
           <p className="text-xs text-gray-600 italic p-2 text-center">
             {isHost ? "Add media to start watching together" : "No media in queue"}

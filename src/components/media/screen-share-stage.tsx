@@ -9,7 +9,10 @@ import {
     MESSAGE_DUCK_MS,
     ZOOM_HEARTBEAT_MS,
     clampZoomScale,
+    clampZoomTransform,
     duckTargetVolume,
+    letterboxedContentSize,
+    zoomAtPoint,
     isZoomedIn,
     loadViewingOptions,
     rampVolume,
@@ -92,7 +95,8 @@ export function ScreenShareStage({
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
     const pointersRef = useRef(new Map<number, { x: number; y: number }>());
-    const pinchRef = useRef<{ distance: number; scale: number } | null>(null);
+    const pinchRef = useRef<{ distance: number; centerX: number; centerY: number } | null>(null);
+    const suppressClickRef = useRef(0);
     const panRef = useRef<{ startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
     const lastTapRef = useRef(0);
     const speechEndedAtRef = useRef<number | null>(null);
@@ -278,22 +282,74 @@ export function ScreenShareStage({
 
     const resetZoom = () => setZoom({ scale: 1, x: 0, y: 0 });
 
-    // Pinch zoom + pan + double-tap on the stage video; wheel zoom on
-    // desktop. Transform-only, so the stream itself is untouched.
+    // Pinch zoom + pan + double-tap on the stage video; ctrl-wheel zoom
+    // on desktop. Transform-only, so the stream itself is untouched.
+    // All math goes through clampZoomTransform/zoomAtPoint so pan can
+    // never leave black gaps or a stuck offset.
+    const zoomBounds = () => {
+        const rect = containerRef.current?.getBoundingClientRect();
+        const video = videoRef.current;
+        const width = rect?.width ?? 0;
+        const height = rect?.height ?? 0;
+        const content = letterboxedContentSize(width, height, video?.videoWidth ?? 0, video?.videoHeight ?? 0);
+        return { containerWidth: width, containerHeight: height, ...content };
+    };
+    const focalPoint = (clientX: number, clientY: number) => {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return { x: 0, y: 0 };
+        return { x: clientX - (rect.left + rect.width / 2), y: clientY - (rect.top + rect.height / 2) };
+    };
+    // Re-clamp on resize/orientation change so rotation never strands
+    // the video off-center.
+    useEffect(() => {
+        const onResize = () => setZoom((prev) => clampZoomTransform(prev, zoomBounds()));
+        window.addEventListener("resize", onResize);
+        window.addEventListener("orientationchange", onResize);
+        return () => {
+            window.removeEventListener("resize", onResize);
+            window.removeEventListener("orientationchange", onResize);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    // Ctrl/cmd+wheel zoom at cursor; native non-passive listener so the
+    // browser page-zoom can be prevented (React wheel is passive).
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video || !renderLiveVideo || isLocal) return;
+        const onWheel = (event: WheelEvent) => {
+            if (!event.ctrlKey && !event.metaKey && !isZoomedIn(zoomRef.current.scale)) return;
+            event.preventDefault();
+            const focal = focalPoint(event.clientX, event.clientY);
+            const nextScale = clampZoomScale(zoomRef.current.scale * (event.deltaY < 0 ? 1.12 : 0.89));
+            setZoom(zoomAtPoint(zoomRef.current, nextScale, focal.x, focal.y, zoomBounds()));
+        };
+        video.addEventListener("wheel", onWheel, { passive: false });
+        return () => video.removeEventListener("wheel", onWheel);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [renderLiveVideo, isLocal]);
+
     const handleZoomPointerDown = (event: React.PointerEvent) => {
         if (!renderLiveVideo || isLocal) return;
+        try { (event.target as HTMLElement).setPointerCapture(event.pointerId); } catch { /* mouse */ }
         pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         if (pointersRef.current.size === 2) {
             const [a, b] = [...pointersRef.current.values()];
-            pinchRef.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), scale: zoomRef.current.scale };
+            pinchRef.current = {
+                distance: Math.hypot(a.x - b.x, a.y - b.y),
+                centerX: (a.x + b.x) / 2,
+                centerY: (a.y + b.y) / 2,
+            };
             panRef.current = null;
+            suppressClickRef.current = Date.now();
         } else if (pointersRef.current.size === 1) {
             panRef.current = { startX: event.clientX, startY: event.clientY, originX: zoomRef.current.x, originY: zoomRef.current.y, moved: false };
             const now = Date.now();
             if (now - lastTapRef.current < 320) {
+                const focal = focalPoint(event.clientX, event.clientY);
                 if (isZoomedIn(zoomRef.current.scale)) resetZoom();
-                else setZoom({ scale: 2, x: 0, y: 0 });
+                else setZoom(zoomAtPoint(zoomRef.current, 2, focal.x, focal.y, zoomBounds()));
                 lastTapRef.current = 0;
+                suppressClickRef.current = now;
             } else {
                 lastTapRef.current = now;
             }
@@ -305,34 +361,49 @@ export function ScreenShareStage({
         if (pointersRef.current.size === 2 && pinchRef.current) {
             const [a, b] = [...pointersRef.current.values()];
             const distance = Math.hypot(a.x - b.x, a.y - b.y);
+            const centerX = (a.x + b.x) / 2;
+            const centerY = (a.y + b.y) / 2;
             if (pinchRef.current.distance > 0) {
-                const scale = clampZoomScale(pinchRef.current.scale * (distance / pinchRef.current.distance));
-                setZoom((prev) => ({ scale, x: scale <= 1 ? 0 : prev.x, y: scale <= 1 ? 0 : prev.y }));
+                // Incremental: zoom around the moving pinch center, and
+                // pan by the center's own movement, in one step.
+                const focal = focalPoint(centerX, centerY);
+                const nextScale = clampZoomScale(zoomRef.current.scale * (distance / pinchRef.current.distance));
+                const zoomed = zoomAtPoint(zoomRef.current, nextScale, focal.x, focal.y, zoomBounds());
+                setZoom(clampZoomTransform({
+                    scale: zoomed.scale,
+                    x: zoomed.x + (centerX - pinchRef.current.centerX),
+                    y: zoomed.y + (centerY - pinchRef.current.centerY),
+                }, zoomBounds()));
             }
+            pinchRef.current = { distance, centerX, centerY };
+            suppressClickRef.current = Date.now();
         } else if (panRef.current && isZoomedIn(zoomRef.current.scale)) {
             const dx = event.clientX - panRef.current.startX;
             const dy = event.clientY - panRef.current.startY;
             if (Math.abs(dx) + Math.abs(dy) > 6) panRef.current.moved = true;
             if (panRef.current.moved) {
-                const limit = 400 * zoomRef.current.scale;
-                setZoom((prev) => ({
-                    ...prev,
-                    x: Math.max(-limit, Math.min(limit, panRef.current!.originX + dx)),
-                    y: Math.max(-limit, Math.min(limit, panRef.current!.originY + dy)),
-                }));
+                suppressClickRef.current = Date.now();
+                setZoom(clampZoomTransform({
+                    scale: zoomRef.current.scale,
+                    x: panRef.current.originX + dx,
+                    y: panRef.current.originY + dy,
+                }, zoomBounds()));
             }
         }
     };
     const handleZoomPointerEnd = (event: React.PointerEvent) => {
         pointersRef.current.delete(event.pointerId);
         if (pointersRef.current.size < 2) pinchRef.current = null;
-        if (pointersRef.current.size === 0) panRef.current = null;
-    };
-    const handleZoomWheel = (event: React.WheelEvent) => {
-        if (!renderLiveVideo || isLocal) return;
-        if (!event.ctrlKey && !event.metaKey && !isZoomedIn(zoomRef.current.scale)) return;
-        const scale = clampZoomScale(zoomRef.current.scale * (event.deltaY < 0 ? 1.1 : 0.9));
-        setZoom((prev) => ({ scale, x: scale <= 1 ? 0 : prev.x, y: scale <= 1 ? 0 : prev.y }));
+        if (pointersRef.current.size === 1) {
+            // Pinch -> one finger left: restart pan from here so the
+            // video doesn't jump.
+            const [remaining] = [...pointersRef.current.values()];
+            panRef.current = { startX: remaining.x, startY: remaining.y, originX: zoomRef.current.x, originY: zoomRef.current.y, moved: true };
+        } else if (pointersRef.current.size === 0) {
+            panRef.current = null;
+            // Snap tiny residual zoom fully back to fit.
+            setZoom((prev) => clampZoomTransform(prev, zoomBounds()));
+        }
     };
 
     // Handle Fullscreen: native where available, pseudo-fullscreen
@@ -432,11 +503,13 @@ export function ScreenShareStage({
     return (
         <div
             ref={containerRef}
+            data-zoom-stage
             onPointerMove={revealControls}
             onClick={(event) => {
                 // Tap the video/stage itself toggles chrome in fullscreen;
                 // taps on buttons/inputs keep their own behavior.
                 if (!isFullscreen) return;
+                if (Date.now() - suppressClickRef.current < 400) return;
                 const target = event.target as HTMLElement;
                 if (target === containerRef.current || target === videoRef.current) {
                     setShowControls((visible) => !visible);
@@ -462,7 +535,6 @@ export function ScreenShareStage({
                     onPointerMove={handleZoomPointerMove}
                     onPointerUp={handleZoomPointerEnd}
                     onPointerCancel={handleZoomPointerEnd}
-                    onWheel={handleZoomWheel}
                 />
             ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,#12202a_0%,#070707_70%)] px-6 text-center">
@@ -658,16 +730,16 @@ export function ScreenShareStage({
 
             {showOptions && (
                 <section
-                    className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-[60] w-[min(20rem,calc(100%-1.5rem))] rounded-2xl border border-white/15 bg-black/90 p-4 shadow-2xl backdrop-blur-xl"
+                    className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-[60] flex max-h-[calc(100dvh-5.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(20rem,calc(100%-1.5rem))] flex-col rounded-2xl border border-white/15 bg-black/90 shadow-2xl backdrop-blur-xl"
                     aria-label="Viewing options"
                 >
-                    <header className="mb-3 flex items-center justify-between">
+                    <header className="flex shrink-0 items-center justify-between px-4 pt-4 pb-2">
                         <h3 className="text-sm font-bold text-white">Options</h3>
                         <button onClick={() => setShowOptions(false)} className="grid min-h-11 min-w-11 place-items-center rounded-xl border border-white/15 bg-white/10 text-gray-100 hover:bg-white/20" aria-label="Close options">
                             <X className="h-5 w-5" />
                         </button>
                     </header>
-                    <div className="space-y-2">
+                    <div className="min-h-0 space-y-2 overflow-y-auto scrollable-panel px-4 pb-4">
                         <OptionToggle
                             label="Lower stream when someone speaks"
                             description="Movie sound dips while anyone talks on mic, then comes back."
@@ -728,7 +800,7 @@ export function ScreenShareStage({
             {isLocal && onChangeQualityMode && (
                 <div className="absolute bottom-3 left-3 z-40">
                     {showQualityPicker && (
-                        <div className="absolute bottom-full left-0 mb-2 w-[min(21rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto rounded-2xl border border-[#2a2a2a] bg-[#111111] p-3 shadow-2xl">
+                        <div className="absolute bottom-full left-0 mb-2 w-[min(21rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto scrollable-panel rounded-2xl border border-[#2a2a2a] bg-[#111111] p-3 shadow-2xl">
                             <ShareQualityPicker
                                 qualityMode={qualityMode}
                                 isSharing
@@ -756,7 +828,7 @@ export function ScreenShareStage({
                         <div className="text-sm font-semibold">Messages ({messages.length})</div>
                         <button onClick={() => setShowChat(false)} className="min-w-11 min-h-11 grid place-items-center rounded-xl border border-white/15 bg-white/10 text-gray-100 hover:bg-white/20 hover:text-white" aria-label="Close chat" title="Close chat"><X className="w-5 h-5" /></button>
                     </header>
-                    <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3" role="log" aria-live="polite">
+                    <div className="flex-1 min-h-0 overflow-y-auto scrollable-panel p-3 space-y-3" role="log" aria-live="polite">
                         {messages.slice(-300).map((message) => <div key={message.id} className="text-sm"><div className="text-xs text-brand font-semibold">{message.senderName} <span className="text-gray-300 font-normal">{new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><p className="mt-0.5 text-gray-100 break-words [overflow-wrap:anywhere]">{message.text}</p></div>)}
                         <div ref={chatEndRef} />
                     </div>

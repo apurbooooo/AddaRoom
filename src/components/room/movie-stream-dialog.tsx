@@ -178,7 +178,7 @@ export function MovieStreamDialog({
         ref={modal.dialogRef}
         {...modal.dialogProps}
         aria-label="Stream a movie file"
-        className="relative w-full max-w-xl rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+        className="relative w-full max-w-xl rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto scrollable-panel max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
       >
         <button
           onClick={onClose}

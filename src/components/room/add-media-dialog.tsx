@@ -104,7 +104,7 @@ export function AddMediaDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center safe-area-dialog bg-black/80 backdrop-blur-sm" {...modal.backdropProps}>
-      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Add media to queue" className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl text-white">
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Add media to queue" className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto scrollable-panel bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl text-white">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#2a2a2a]">
           <h3 className="text-base font-bold">Add to Queue</h3>

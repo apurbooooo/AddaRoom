@@ -31,7 +31,7 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
       <div
         role="radiogroup"
         aria-label="Choose your avatar"
-        className="grid grid-cols-3 sm:grid-cols-4 gap-2 p-2 rounded-xl bg-black/60 border border-[#222222] max-h-56 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-gray-800"
+        className="grid grid-cols-3 sm:grid-cols-4 gap-2 p-2 rounded-xl bg-black/60 border border-[#222222] max-h-56 overflow-y-auto scrollable-panel overflow-x-hidden scrollbar-thin scrollbar-thumb-gray-800"
       >
         {AVATAR_CATALOG.map((avatar) => {
           const isSelected = selectedId === avatar.id;
