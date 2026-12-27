@@ -8,6 +8,7 @@ import {
   krispProcessorOptions,
   loadKrispPreference,
   micNoiseSuppression,
+  micCaptureProcessing,
   saveKrispPreference,
   shouldIdlePreloadKrisp,
   krispErrorDetail,
@@ -26,9 +27,10 @@ function fakeStorage(initial: Record<string, string> = {}) {
 }
 
 describe("Krisp preference persistence", () => {
-  it("defaults off for first-time users", () => {
-    expect(loadKrispPreference(fakeStorage())).toBe(false);
-    expect(loadKrispPreference(null)).toBe(false);
+  it("defaults ON for first-time users; explicit off is respected", () => {
+    expect(loadKrispPreference(fakeStorage())).toBe(true);
+    expect(loadKrispPreference(null)).toBe(true);
+    expect(loadKrispPreference(fakeStorage({ [KRISP_STORAGE_KEY]: "false" }))).toBe(false);
   });
   it("round-trips the saved preference", () => {
     const storage = fakeStorage();
@@ -43,7 +45,7 @@ describe("Krisp preference persistence", () => {
       getItem: () => { throw new Error("denied"); },
       setItem: () => { throw new Error("denied"); },
     };
-    expect(loadKrispPreference(broken)).toBe(false);
+    expect(loadKrispPreference(broken)).toBe(true);
     expect(() => saveKrispPreference(true, broken)).not.toThrow();
   });
 });
@@ -69,16 +71,16 @@ describe("shouldIdlePreloadKrisp", () => {
 
 describe("krispProcessorOptions (low latency, quality by device)", () => {
   it("uses high quality + tight buffers on capable machines", () => {
-    expect(krispProcessorOptions(8)).toEqual({ quality: "high", bufferOverflowMs: 50, bufferDropMs: 250 });
+    expect(krispProcessorOptions(8)).toEqual({ quality: "high", bufferOverflowMs: 100, bufferDropMs: 300 });
     expect(krispProcessorOptions(16).quality).toBe("high");
   });
   it("scales quality down on weak devices, buffers stay tight", () => {
-    expect(krispProcessorOptions(4).quality).toBe("medium");
+    expect(krispProcessorOptions(4).quality).toBe("high"); // any normal desktop
     expect(krispProcessorOptions(2).quality).toBe("low");
-    expect(krispProcessorOptions(undefined).quality).toBe("medium");
+    expect(krispProcessorOptions(undefined).quality).toBe("high");
     for (const cores of [2, 4, 8]) {
       const opts = krispProcessorOptions(cores);
-      expect(opts.bufferOverflowMs).toBe(50); // SDK floor; default is 200
+      expect(opts.bufferOverflowMs).toBe(100); // stable, still low-latency
       expect(opts.bufferDropMs).toBeLessThan(500); // SDK default flush threshold
     }
   });
@@ -90,6 +92,27 @@ describe("micNoiseSuppression (no double processing)", () => {
     expect(micNoiseSuppression(true, true)).toBe(false);
     expect(micNoiseSuppression(false, false)).toBe(false);
     expect(micNoiseSuppression(false, true)).toBe(false);
+  });
+});
+
+describe("micCaptureProcessing (no noise pumping)", () => {
+  it("Krisp on: browser NS off, AGC off, EC + voice isolation on", () => {
+    expect(micCaptureProcessing(true, true)).toEqual({
+      noiseSuppression: false, echoCancellation: true,
+      autoGainControl: false, voiceIsolation: true,
+    });
+  });
+  it("browser NS only: NS on, AGC still off", () => {
+    expect(micCaptureProcessing(true, false)).toEqual({
+      noiseSuppression: true, echoCancellation: true,
+      autoGainControl: false, voiceIsolation: true,
+    });
+  });
+  it("all cancellation off: AGC back on for level", () => {
+    expect(micCaptureProcessing(false, false)).toEqual({
+      noiseSuppression: false, echoCancellation: true,
+      autoGainControl: true, voiceIsolation: false,
+    });
   });
 });
 

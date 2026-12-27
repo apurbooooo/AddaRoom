@@ -14,7 +14,7 @@ import {
   krispProcessorOptions,
   krispToggleAction,
   loadKrispPreference,
-  micNoiseSuppression,
+  micCaptureProcessing,
   resolveKrispEnableTarget,
   saveKrispPreference,
   shouldIdlePreloadKrisp,
@@ -331,14 +331,30 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     return isUsableKrispMicTrack(track) ? track : null;
   }, []);
 
-  // Best-effort: while Krisp runs, browser noiseSuppression comes off the
-  // mic track (double suppression smears speech); echo cancellation and
-  // AGC are untouched. Restored to the user's browser-NS preference after.
+  // Apply the full mic processing set to the live track (browser NS
+  // off while Krisp runs, AGC off while any cancellation is on so the
+  // gain never pumps the noise floor up in silence, voice isolation
+  // on), then verify via getSettings() and retry with exact
+  // constraints if the browser silently ignored the plain form —
+  // Chrome does that for NS/AGC on some devices, which left AGC
+  // pumping noise even with both cancellations "on".
   const applyMicNoiseSuppression = useCallback(async (track: LocalAudioTrack | null, krispOn: boolean) => {
+    const media = track?.mediaStreamTrack;
+    if (!media?.applyConstraints) return;
+    const wanted = micCaptureProcessing(isNoiseEnabledRef.current, krispOn);
     try {
-      await track?.mediaStreamTrack?.applyConstraints({
-        noiseSuppression: micNoiseSuppression(isNoiseEnabledRef.current, krispOn),
-      } as MediaTrackConstraints);
+      await media.applyConstraints(wanted as MediaTrackConstraints);
+      const settings = media.getSettings?.() as MediaTrackSettings & { voiceIsolation?: boolean };
+      const mismatch =
+        (settings?.noiseSuppression !== undefined && settings.noiseSuppression !== wanted.noiseSuppression) ||
+        (settings?.autoGainControl !== undefined && settings.autoGainControl !== wanted.autoGainControl);
+      if (mismatch) {
+        await media.applyConstraints({
+          noiseSuppression: { exact: wanted.noiseSuppression },
+          autoGainControl: { exact: wanted.autoGainControl },
+          echoCancellation: { exact: true },
+        } as MediaTrackConstraints).catch(() => {});
+      }
     } catch { /* constraint unsupported — Krisp alone still works */ }
   }, []);
 
@@ -610,8 +626,8 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     setNoiseEnabled,
     toggleNoise,
     label: isNoiseEnabled
-      ? "Noise suppression on (echo cancellation and auto-gain always on)"
-      : "Noise suppression off (echo cancellation and auto-gain stay on)",
+      ? "Noise suppression on (echo cancellation on, auto-gain off so noise never pumps)"
+      : "Noise suppression off (echo cancellation stays on)",
     krispState,
     isKrispRequested,
     isKrispSupported,

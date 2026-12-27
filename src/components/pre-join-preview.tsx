@@ -159,7 +159,7 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
     const generation = ++generationRef.current.mic;
     setPending((p) => ({ ...p, mic: true }));
     try {
-      const audio = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+      const audio = { noiseSuppression: true, echoCancellation: true, autoGainControl: false, voiceIsolation: true };
       const stream = await navigator.mediaDevices.getUserMedia({
         video: false,
         audio: deviceId ? { deviceId: { exact: deviceId }, ...audio } : audio,

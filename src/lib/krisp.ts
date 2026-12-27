@@ -6,15 +6,19 @@
 
 export const KRISP_STORAGE_KEY = "addaroom_krisp_enabled";
 
-/** Saved preference wins; first-time users default OFF (bandwidth/CPU). */
+/**
+ * Saved preference wins; first-time users default ON — noise
+ * cancellation is the expected default, and an explicit "false"
+ * (user turned it off) is always respected.
+ */
 export function loadKrispPreference(
   storage: Pick<Storage, "getItem"> | null | undefined =
     typeof window !== "undefined" ? window.localStorage : null,
 ): boolean {
   try {
-    return storage?.getItem(KRISP_STORAGE_KEY) === "true";
+    return storage?.getItem(KRISP_STORAGE_KEY) !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -97,9 +101,13 @@ export function krispProcessorOptions(
   }
   const cores = hardwareConcurrency ?? 4;
   return {
-    quality: cores >= 8 ? "high" : cores >= 4 ? "medium" : "low",
-    bufferOverflowMs: 50,
-    bufferDropMs: 250,
+    // "high" on any normal desktop (>=4 cores): strongest noise
+    // removal. Buffers slightly relaxed from the 50ms floor — the
+    // tightest settings dropped frames under load, heard as noise
+    // pumping in and out; 100/300 stays low-latency but stable.
+    quality: cores >= 4 ? "high" : "low",
+    bufferOverflowMs: 100,
+    bufferDropMs: 300,
   };
 }
 
@@ -119,6 +127,39 @@ export function krispErrorDetail(err: unknown): string {
  */
 export function micNoiseSuppression(browserNoiseEnabled: boolean, krispRequested: boolean): boolean {
   return browserNoiseEnabled && !krispRequested;
+}
+
+export interface MicCaptureProcessing {
+  noiseSuppression: boolean;
+  echoCancellation: boolean;
+  autoGainControl: boolean;
+  voiceIsolation: boolean;
+}
+
+/**
+ * Mic capture processing for maximum noise removal without pumping:
+ * - Krisp on: browser NS off (Krisp replaces it; stacking smears).
+ * - AGC OFF whenever any noise cancellation is on: AGC rides the
+ *   gain up during silence, lifting the noise floor until it is
+ *   audible, then drops it when speech starts — exactly the
+ *   "background noise suddenly comes and goes" pumping. AGC only
+ *   stays on when the user turned all cancellation off.
+ * - Echo cancellation always on (speaker users).
+ * - voiceIsolation on with cancellation: Chrome's built-in voice
+ *   isolation, previously lost because our audioCaptureDefaults
+ *   replaced LiveKit's defaults wholesale.
+ */
+export function micCaptureProcessing(
+  browserNoiseEnabled: boolean,
+  krispRequested: boolean,
+): MicCaptureProcessing {
+  const cancellationOn = browserNoiseEnabled || krispRequested;
+  return {
+    noiseSuppression: micNoiseSuppression(browserNoiseEnabled, krispRequested),
+    echoCancellation: true,
+    autoGainControl: !cancellationOn,
+    voiceIsolation: cancellationOn,
+  };
 }
 
 /** Krisp lifecycle: "pending" = requested ON but mic muted/absent. */

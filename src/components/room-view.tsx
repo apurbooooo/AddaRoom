@@ -27,6 +27,7 @@ import { useRoomDataChannel } from "@/hooks/use-room-data-channel";
 import { useMediaQueue } from "@/hooks/use-media-queue";
 import { useAudioPlayback } from "@/hooks/use-audio-playback";
 import { useNoiseFilter } from "@/hooks/use-noise-filter";
+import { micCaptureProcessing } from "@/lib/krisp";
 import { useFullscreen } from "@/hooks/use-fullscreen";
 import { useDeviceList } from "@/hooks/use-device-list";
 import { readDevicePrefs, writeDevicePrefs } from "@/hooks/use-device-prefs";
@@ -232,12 +233,12 @@ function formatStat(value: number | null | undefined, unit: string): string {
 
 type RoomConnectionStage = "preparing" | "connecting" | "connected" | "reconnecting" | "failed";
 
-/** Browser-level audio constraints for best quality and noise reduction */
-const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = {
-  noiseSuppression: true,
-  echoCancellation: true,
-  autoGainControl: true,
-};
+/**
+ * Browser-level mic constraints: cancellation on, AGC OFF (AGC pumps
+ * the noise floor up during silence — "noise comes and goes"), voice
+ * isolation on. Krisp-on refinements are applied per enable/unmute.
+ */
+const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = micCaptureProcessing(true, true);
 
 export function RoomView({
   roomCode,
@@ -905,6 +906,14 @@ export function RoomView({
         facingMode: "user",
       },
       audioCaptureDefaults: MIC_CAPTURE_OPTIONS,
+      publishDefaults: {
+        // DTX off for the mic: DTX silence/resume transitions are
+        // heard as background-noise bursts. RED stays on (packet-loss
+        // resilience, adds no noise). 48kbps mono voice is plenty.
+        dtx: false,
+        red: true,
+        audioPreset: { maxBitrate: 48_000, priority: "high" },
+      },
     });
     const logDiagnostic = (message: string, error?: unknown) => {
       if (process.env.NODE_ENV !== "production") {
@@ -1235,15 +1244,12 @@ export function RoomView({
 
   // ---- Media toggle handlers ----
 
-  // The noise toggle controls noise suppression only; echo cancellation and
-  // auto-gain control always stay on to avoid feedback loops.
+  // Mic processing: Krisp replaces browser NS (stacking smears
+  // speech); AGC off while any cancellation is on (no noise pumping);
+  // echo cancellation + voice isolation on. See micCaptureProcessing.
   const getMicCaptureOptions = useCallback(
     (noiseEnabled: boolean, deviceId?: string): AudioCaptureOptions => ({
-      // Krisp replaces browser NS (stacking both smears speech); echo
-      // cancellation + AGC always stay on.
-      noiseSuppression: noiseEnabled && !isKrispRequested,
-      echoCancellation: true,
-      autoGainControl: true,
+      ...micCaptureProcessing(noiseEnabled, isKrispRequested),
       ...(deviceId ? { deviceId } : {}),
     }),
     [isKrispRequested],
@@ -1408,8 +1414,8 @@ export function RoomView({
         pushToast(
           "info",
           next
-            ? "Noise suppression on. Echo cancellation and auto-gain stay on."
-            : "Noise suppression off. Echo cancellation and auto-gain stay on.",
+            ? "Noise suppression on. Auto-gain off so background noise never pumps."
+            : "Noise suppression off. Echo cancellation stays on.",
           "device-mic",
         );
       } catch (err) {
