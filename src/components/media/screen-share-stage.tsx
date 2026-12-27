@@ -2,6 +2,7 @@
 
 import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
 import { OVERLAY_CONFIG_KEY, ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
+import { ToggleSwitch } from "@/components/ui/switch";
 import { ChatMessagePacket, OverlayChatConfig, ScreenShareQualityMode } from "@/types";
 import { Participant, Track, TrackPublication } from "livekit-client";
 import { Bell, ChevronUp, Maximize2, Mic, MicOff, Minimize2, MessageSquare, Monitor, MonitorUp, PhoneOff, Search, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
@@ -865,21 +866,12 @@ function OptionToggle({
     onChange: (checked: boolean) => void;
 }) {
     return (
-        <button
-            type="button"
-            role="switch"
-            aria-checked={checked}
-            aria-label={label}
-            onClick={() => onChange(!checked)}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-left hover:bg-white/10"
-        >
-            <span>
+        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+            <span className="min-w-0">
                 <span className="block text-xs font-semibold text-slate-100">{label}</span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-300">{description}</span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-slate-300">{description}</span>
             </span>
-            <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${checked ? "bg-brand text-black" : "bg-white/10 text-slate-300"}`}>
-                {checked ? "ON" : "OFF"}
-            </span>
-        </button>
+            <ToggleSwitch checked={checked} onToggle={() => onChange(!checked)} label={label} />
+        </div>
     );
 }

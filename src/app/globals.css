@@ -200,3 +200,13 @@ html.addaroom-pseudo-fullscreen .room-shell { position: fixed; inset: 0; z-index
   .room-notification { right: max(12px, var(--safe-right)); width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)); }
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }.reveal,.hero-copy.reveal>* { opacity: 1 !important; transform: none !important; transition: none !important; }.demo-window,.demo-screen,.demo-chat-pop,.demo-reaction,.demo-person { animation: none !important; opacity: 1 !important; transform: none !important; } }
+
+/* Compact gradient range slider (audio panel volume). --fill = % filled. */
+.compact-range { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 999px; outline: none; cursor: pointer;
+  background: linear-gradient(90deg, var(--brand-primary), var(--brand-secondary) var(--fill, 50%), rgba(255,255,255,.12) var(--fill, 50%)); }
+.compact-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--brand-primary); box-shadow: 0 2px 8px rgba(0,0,0,.45); transition: transform .15s ease; }
+.compact-range::-webkit-slider-thumb:hover { transform: scale(1.15); }
+.compact-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid var(--brand-primary); box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+.compact-range:focus-visible { box-shadow: 0 0 0 2px rgb(var(--brand-primary-rgb) / .55); }
+.compact-range:disabled { cursor: not-allowed; }

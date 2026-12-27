@@ -36,6 +36,8 @@ import { screenShareSupport } from "@/lib/mobile-support";
 import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
 import { noisePillAction } from "@/lib/krisp";
+import { ToggleSwitch } from "@/components/ui/switch";
+import { Bell, Mic as MicIcon } from "lucide-react";
 
 interface RoomControlBarProps {
   isMicEnabled: boolean;
@@ -371,21 +373,16 @@ export function RoomControlBar({
         <AnchoredPopover
           anchorRefs={[audioButtonRef]}
           onClose={() => setShowAudioSettings(false)}
-          width={352}
+          width={340}
           role="dialog"
           ariaLabel="Microphone Audio Settings"
-          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-4 shadow-2xl text-left animate-in fade-in duration-150"
+          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl text-left animate-in fade-in duration-150"
         >
-          <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#2a2a2a]">
-            <div>
-              <p className="text-sm font-bold text-white flex items-center gap-1.5">
-                <Settings2 className="w-4 h-4 text-brand" />
-                Audio &amp; Noise Controls
-              </p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-gray-300">
-                Two independent filters for microphone audio.
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#2a2a2a]">
+            <p className="text-[13px] font-bold text-white flex items-center gap-1.5">
+              <Settings2 className="w-4 h-4 text-brand" />
+              Audio &amp; Noise Controls
+            </p>
             <button
               onClick={() => setShowAudioSettings(false)}
               className="p-1 rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
@@ -395,172 +392,192 @@ export function RoomControlBar({
             </button>
           </div>
 
-          <div className="mt-3 space-y-3 text-xs">
-            <div className="rounded-xl border border-brand/20 bg-brand/[0.04] p-3 space-y-2">
+          <div className="mt-2.5 space-y-2 text-xs">
+            {/* Microphone: meter + device in one compact card */}
+            <div className="rounded-xl border border-brand/20 bg-gradient-to-br from-brand/[0.07] to-violet-500/[0.05] px-2.5 py-2 space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-white">Microphone input</span>
+                <span className="font-semibold text-white flex items-center gap-1.5">
+                  <MicIcon className="w-3.5 h-3.5 text-brand" /> Microphone input
+                </span>
                 <span className="text-[10px] font-mono text-brand">{isMicEnabled ? `${micLevel}%` : "Muted"}</span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-[#242424]" aria-label="Live microphone input level">
-                <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-brand to-violet-500 transition-[width] duration-100" style={{ width: `${isMicEnabled ? micLevel : 0}%` }} />
+              <div className="flex gap-[3px]" aria-label="Live microphone input level" role="img">
+                {Array.from({ length: 24 }, (_, i) => {
+                  const lit = isMicEnabled && micLevel >= ((i + 1) / 24) * 100;
+                  return (
+                    <span
+                      key={i}
+                      className={`h-2 flex-1 rounded-sm transition-colors duration-100 ${
+                        lit
+                          ? i > 19
+                            ? "bg-rose-400"
+                            : i > 15
+                              ? "bg-amber-300"
+                              : "bg-gradient-to-t from-cyan-500 to-brand"
+                          : "bg-white/[0.08]"
+                      }`}
+                    />
+                  );
+                })}
               </div>
               {microphoneDevices.length > 0 && onSelectMicrophone && (
-                <label className="block text-[10px] text-gray-300">
-                  Input device
-                  <select value={selectedMicId} onChange={(event) => onSelectMicrophone(event.target.value)} className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand">
-                    <option value="">System default</option>
-                    {microphoneDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
-                  </select>
-                </label>
+                <select
+                  aria-label="Input device"
+                  value={selectedMicId}
+                  onChange={(event) => onSelectMicrophone(event.target.value)}
+                  className="w-full rounded-lg border border-[#333] bg-[#151515] px-2 py-1.5 text-xs text-white outline-none focus:border-brand"
+                >
+                  <option value="">System default</option>
+                  {microphoneDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
+                </select>
               )}
-              {!isMicEnabled && <p className="text-[10px] text-gray-300">Turn on your microphone to see live input.</p>}
-            </div>
-            <div className="rounded-xl border border-[#2a2a2a] bg-black p-3 space-y-2">
-              <div className="flex items-center justify-between"><span className="font-semibold text-white">Notification preferences</span><span className="text-[10px] text-gray-300">This device</span></div>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={soundOn} onChange={handleToggleSound} className="accent-brand" /> Master sound</label>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={chatSoundOn} onChange={(event) => { setChatSoundOn(event.target.checked); soundManager.setChatEnabled(event.target.checked); }} className="accent-brand" /> Chat notifications</label>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={participantSoundOn} onChange={(event) => { setParticipantSoundOn(event.target.checked); soundManager.setParticipantEnabled(event.target.checked); }} className="accent-brand" /> Join / leave</label>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={microphoneSoundOn} onChange={(event) => { setMicrophoneSoundOn(event.target.checked); soundManager.setMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Microphone feedback</label>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={remoteMicrophoneSoundOn} onChange={(event) => { setRemoteMicrophoneSoundOn(event.target.checked); soundManager.setRemoteMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Remote mic changes</label>
-              <label className="block text-[10px] text-gray-300">Volume <input aria-label="Notification sound volume" type="range" min="0" max="1" step="0.05" value={soundVolume} onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }} className="mt-1 w-full accent-brand" /></label>
-              <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={vibrationOn} onChange={handleToggleVibration} disabled={!soundManager.isVibrationSupported()} className="accent-brand" /> Vibration {soundManager.isVibrationSupported() ? "feedback" : "(unsupported)"}</label>
-            </div>
-            {/* Setting 1: WebRTC Native Browser Noise Suppression */}
-            <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
-                  <div>
-                    <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
-                    <p className="text-[10px] text-gray-300">WebRTC echo cancellation &amp; AGC</p>
-                  </div>
-                </div>
-                <button
-                  onClick={onToggleNoise}
-                  disabled={!isBrowserProcessingSupported}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] ${
-                    !isBrowserProcessingSupported
-                      ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                      : isNoiseEnabled
-                      ? "bg-brand text-black hover:bg-cyan-300"
-                      : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
-                  }`}
-                >
-                  {!isBrowserProcessingSupported ? "N/A" : isNoiseEnabled ? "ON" : "OFF"}
-                </button>
-              </div>
-              <p className="text-[11px] text-gray-300 leading-relaxed">
-                {isBrowserProcessingSupported
-                  ? "Requests native echo cancellation and noise suppression from your browser."
-                  : "Browser does not support native audio constraints."}
-              </p>
             </div>
 
-            {/* Setting 2: LiveKit Krisp AI Noise Cancellation */}
-            <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className={`w-4 h-4 ${krispOn ? "text-brand" : "text-gray-300"}`} />
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-xs font-semibold text-white">Krisp AI Cancellation</p>
-                      <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
-                        LiveKit Cloud
-                      </span>
+            {/* Noise filters */}
+            <div className="rounded-xl border border-[#2a2a2a] bg-black divide-y divide-white/[0.06]">
+              {/* Krisp AI */}
+              <div className="px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${krispOn ? "bg-brand/15 border-brand/30 text-brand" : "bg-white/[0.04] border-white/10 text-gray-400"}`}>
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        Krisp AI Cancellation
+                        <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-brand/10 text-brand border border-brand/20">LiveKit Cloud</span>
+                      </p>
+                      <p className="text-[10px] text-gray-400 truncate">Deep neural voice isolation</p>
                     </div>
-                    <p className="text-[10px] text-gray-300">Deep neural filter for voice isolation</p>
                   </div>
+                  <ToggleSwitch
+                    checked={krispOn}
+                    onToggle={() => onToggleKrisp?.()}
+                    label="Krisp AI Cancellation"
+                    disabled={krispState === "unsupported" && !isKrispRequested}
+                    state={krispState === "loading" ? "loading" : krispState === "failed" ? "error" : "default"}
+                    title={
+                      krispState === "loading"
+                        ? "Preparing Krisp AI — tap to cancel"
+                        : krispState === "failed"
+                          ? "Krisp couldn't start — tap to turn off"
+                          : undefined
+                    }
+                  />
                 </div>
-                <button
-                  onClick={() => onToggleKrisp?.()}
-                  disabled={krispState === "unsupported" && !isKrispRequested}
-                  aria-pressed={krispOn}
-                  title={
-                    krispState === "loading"
-                      ? "Preparing Krisp AI — tap to cancel"
-                      : krispState === "failed"
-                        ? "Krisp couldn't start — tap to turn off"
-                        : undefined
-                  }
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
-                    krispState === "unsupported"
-                      ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                      : krispOn
-                      ? "bg-brand text-black hover:bg-cyan-300"
-                      : krispState === "failed"
-                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
-                      : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
-                  }`}
-                >
-                  {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {krispState === "unsupported"
-                    ? "N/A"
-                    : krispOn
-                    ? "ON"
-                    : krispState === "failed"
-                    ? "Retry"
-                    : "OFF"}
-                </button>
-              </div>
-
-              {/* Krisp Status and Description */}
-              <div className="text-[11px] pt-1">
-                {krispState === "on" && (
-                  <p className="text-emerald-400 font-medium flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    Krisp AI on — background noise removed.
-                  </p>
-                )}
-                {krispState === "loading" && (
-                  <p className="text-amber-300 font-medium flex items-center gap-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-                    Preparing Krisp AI…
-                  </p>
-                )}
-                {krispState === "unsupported" && (
-                  <p className="text-gray-300 leading-tight">
-                    Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
-                  </p>
-                )}
-                {krispState === "failed" && (
-                  <>
-                    <p className="text-rose-400 font-medium leading-tight">
-                      {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
+                <div className="mt-1.5 text-[11px]">
+                  {krispState === "on" && (
+                    <p className="text-emerald-400 font-medium flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 shrink-0" /> Krisp AI on — background noise removed.
                     </p>
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onRetryKrisp?.()}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[36px]"
-                      >
-                        Retry
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onToggleKrisp?.()}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#333] transition-colors min-h-[36px]"
-                      >
-                        Turn off
-                      </button>
-                    </div>
-                  </>
-                )}
-                {krispState === "pending" && (
-                  <p className="text-emerald-400 font-medium flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    On — will apply when you unmute.
-                    {krispPreloadFailed && (
-                      <span className="text-gray-300 font-normal">
-                        Still preparing in the background — it will retry when you unmute.
-                      </span>
-                    )}
-                  </p>
-                )}
-                {krispState === "off" && (
-                  <p className="text-gray-300 leading-tight">
-                    Stronger than browser suppression — removes chatter, fan and keyboard noise. Prepared in the background, so it turns on instantly.
-                  </p>
-                )}
+                  )}
+                  {krispState === "loading" && (
+                    <p className="text-amber-300 font-medium flex items-center gap-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Preparing Krisp AI…
+                    </p>
+                  )}
+                  {krispState === "unsupported" && (
+                    <p className="text-gray-400 leading-tight">
+                      Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
+                    </p>
+                  )}
+                  {krispState === "failed" && (
+                    <>
+                      <p className="text-rose-400 font-medium leading-tight">
+                        {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
+                      </p>
+                      <div className="mt-1.5 flex gap-2">
+                        <button type="button" onClick={() => onRetryKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[30px]">
+                          Retry
+                        </button>
+                        <button type="button" onClick={() => onToggleKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#333] transition-colors min-h-[30px]">
+                          Turn off
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {krispState === "pending" && (
+                    <p className="text-emerald-400 font-medium flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      On — will apply when you unmute.
+                      {krispPreloadFailed && (
+                        <span className="text-gray-400 font-normal">Still preparing — retries on unmute.</span>
+                      )}
+                    </p>
+                  )}
+                  {krispState === "off" && (
+                    <p className="text-gray-400 leading-tight">
+                      Stronger than browser suppression — chatter, fan &amp; keyboard gone. Preloaded, turns on instantly.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Browser noise suppression */}
+              <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${isNoiseEnabled ? "bg-brand/15 border-brand/30 text-brand" : "bg-white/[0.04] border-white/10 text-gray-400"}`}>
+                    {isNoiseEnabled ? <Ear className="w-3.5 h-3.5" /> : <EarOff className="w-3.5 h-3.5" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
+                    <p className="text-[10px] text-gray-400 truncate">
+                      {isBrowserProcessingSupported ? "WebRTC echo cancellation & AGC" : "Not supported by this browser"}
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={isNoiseEnabled}
+                  onToggle={onToggleNoise}
+                  label="Browser Noise Suppression"
+                  disabled={!isBrowserProcessingSupported}
+                />
+              </div>
+            </div>
+
+            {/* Notification preferences: compact 2-column grid */}
+            <div className="rounded-xl border border-[#2a2a2a] bg-black px-2.5 py-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-brand" /> Notifications
+                </span>
+                <span className="text-[10px] text-gray-400">This device</span>
+              </div>
+              <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1">
+                {[
+                  { label: "Master sound", checked: soundOn, toggle: handleToggleSound, disabled: false },
+                  { label: "Chat", checked: chatSoundOn, toggle: () => { const next = !chatSoundOn; setChatSoundOn(next); soundManager.setChatEnabled(next); }, disabled: !soundOn },
+                  { label: "Join / leave", checked: participantSoundOn, toggle: () => { const next = !participantSoundOn; setParticipantSoundOn(next); soundManager.setParticipantEnabled(next); }, disabled: !soundOn },
+                  { label: "Mic feedback", checked: microphoneSoundOn, toggle: () => { const next = !microphoneSoundOn; setMicrophoneSoundOn(next); soundManager.setMicrophoneEnabled(next); }, disabled: !soundOn },
+                  { label: "Remote mic", checked: remoteMicrophoneSoundOn, toggle: () => { const next = !remoteMicrophoneSoundOn; setRemoteMicrophoneSoundOn(next); soundManager.setRemoteMicrophoneEnabled(next); }, disabled: !soundOn },
+                  {
+                    label: soundManager.isVibrationSupported() ? "Vibration" : "Vibration (n/a)",
+                    checked: vibrationOn,
+                    toggle: handleToggleVibration,
+                    disabled: !soundManager.isVibrationSupported(),
+                  },
+                ].map((pref) => (
+                  <div key={pref.label} className={`flex items-center justify-between gap-1.5 py-0.5 ${pref.disabled ? "opacity-40" : ""}`}>
+                    <span className="text-[11px] text-gray-300 truncate">{pref.label}</span>
+                    <ToggleSwitch checked={pref.checked} onToggle={pref.toggle} label={pref.label} disabled={pref.disabled} size="sm" />
+                  </div>
+                ))}
+              </div>
+              <div className={`mt-1.5 flex items-center gap-2 ${soundOn ? "" : "opacity-40"}`}>
+                <Volume2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                <input
+                  aria-label="Notification sound volume"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={soundVolume}
+                  disabled={!soundOn}
+                  onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }}
+                  className="compact-range flex-1"
+                  style={{ "--fill": `${Math.round(soundVolume * 100)}%` } as React.CSSProperties}
+                />
+                <span className="text-[10px] font-mono text-gray-300 w-8 text-right">{Math.round(soundVolume * 100)}%</span>
               </div>
             </div>
           </div>
@@ -964,7 +981,7 @@ export function RoomControlBar({
                 </p>
 
                 {/* Krisp AI Tile */}
-                <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
+                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-brand/10 text-brand flex items-center justify-center flex-shrink-0 border border-brand/20">
                       <Sparkles className="w-4 h-4" />
@@ -991,23 +1008,13 @@ export function RoomControlBar({
                       </p>
                     </div>
                   </div>
-                  <button
-                    onClick={() => onToggleKrisp?.()}
+                  <ToggleSwitch
+                    checked={krispOn}
+                    onToggle={() => onToggleKrisp?.()}
+                    label="Krisp AI Noise Filter"
                     disabled={krispState === "unsupported" && !isKrispRequested}
-                    aria-pressed={krispOn}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] flex items-center justify-center gap-1.5 ${
-                      krispState === "unsupported"
-                        ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                        : krispOn
-                        ? "bg-brand text-black font-extrabold"
-                        : krispState === "failed"
-                        ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                        : "bg-[#1a1a1a] text-gray-300 border border-[#333]"
-                    }`}
-                  >
-                    {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {krispOn ? "ON" : "OFF"}
-                  </button>
+                    state={krispState === "loading" ? "loading" : krispState === "failed" ? "error" : "default"}
+                  />
                 </div>
                 {krispState === "failed" && (
                   <div className="flex gap-2">
@@ -1029,7 +1036,7 @@ export function RoomControlBar({
                 )}
 
                 {/* WebRTC Browser Noise Tile */}
-                <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
+                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#1a1a1a] text-gray-300 flex items-center justify-center flex-shrink-0 border border-[#333]">
                       {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
@@ -1039,19 +1046,12 @@ export function RoomControlBar({
                       <p className="text-[11px] text-gray-300 truncate">Standard WebRTC echo cancellation</p>
                     </div>
                   </div>
-                  <button
-                    onClick={onToggleNoise}
+                  <ToggleSwitch
+                    checked={isNoiseEnabled}
+                    onToggle={onToggleNoise}
+                    label="Browser Noise Suppression"
                     disabled={!isBrowserProcessingSupported}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] ${
-                      !isBrowserProcessingSupported
-                        ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                        : isNoiseEnabled
-                        ? "bg-brand text-black font-extrabold"
-                        : "bg-[#1a1a1a] text-gray-300 border border-[#333]"
-                    }`}
-                  >
-                    {!isBrowserProcessingSupported ? "N/A" : isNoiseEnabled ? "ON" : "OFF"}
-                  </button>
+                  />
                 </div>
               </div>
 
@@ -1060,7 +1060,7 @@ export function RoomControlBar({
                 <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">
                   Sharing & Media
                 </p>
-                <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
+                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#1a1a1a] text-gray-300 flex items-center justify-center flex-shrink-0 border border-[#333]">
                       <Monitor className="w-4 h-4 text-brand" />
