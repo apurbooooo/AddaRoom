@@ -178,7 +178,7 @@ export interface OverlayChatConfig {
 // Watch Party — Media Queue & Playback Sync
 export interface MediaQueueItem {
   id: string;
-  type: "youtube" | "file" | "url";
+  type: "youtube" | "spotify" | "soundcloud" | "file" | "url";
   title: string;
   src: string;
   addedBy: string;

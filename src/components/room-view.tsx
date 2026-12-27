@@ -44,8 +44,8 @@ import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
 import {
   createRoomConnectionAttempt,
+  classifyDisconnectReason,
   describeDisconnectReason,
-  isDuplicateIdentityReason,
 } from "@/lib/room-connection-lifecycle";
 import { clearRoomSession, saveRoomSession } from "@/lib/session-storage";
 import { soundManager } from "@/lib/sound-effects";
@@ -258,6 +258,11 @@ export function RoomView({
   const [exitKind, setExitKind] = useState<ExitKind | null>(null);
   const exitKindRef = useRef<ExitKind | null>(null);
   const intentionalDisconnectRef = useRef(false);
+  // Host is ending the room: the server deletes the LiveKit room before
+  // the API responds, so our own ROOM_DELETED disconnect arrives first.
+  // Suppress the connection-error screen until the API verdict is known.
+  const endingRoomRef = useRef(false);
+  const endedDisconnectDuringEndRef = useRef(false);
   const [toasts, setToasts] = useState<RoomToast[]>([]);
   // Mirror of `toasts` so replacement is computed synchronously in the
   // same tick as the state change it describes (e.g. optimistic lock
@@ -455,6 +460,7 @@ export function RoomView({
       roomRef.current = null;
       setRoom(null);
       setConnected(false);
+      setConnectingError(null);
       if (options?.clearSession) clearRoomSession(roomCode);
       setExitKind(kind);
     },
@@ -867,10 +873,29 @@ export function RoomView({
     const handleDisconnected = (reason?: unknown) => {
       logDiagnostic("room disconnected event", reason);
       if (!active || exitKindRef.current || intentionalDisconnectRef.current) return;
-      if (isDuplicateIdentityReason(reason)) {
+      const exit = classifyDisconnectReason(reason);
+      if (exit === "duplicate") {
         // Same identity joined elsewhere (another tab/device). Keep the
         // stored session — the other tab is using it.
         enterExit("duplicate");
+        return;
+      }
+      if (exit === "ended" && endingRoomRef.current) {
+        // We asked for this: the end-room API deleted the media room and
+        // its response is still in flight. Don't flash a connection
+        // error; handleEndRoom shows the ended screen on success (or a
+        // retryable error if ending somehow failed after the close).
+        endedDisconnectDuringEndRef.current = true;
+        roomRef.current = null;
+        setRoom(null);
+        setConnected(false);
+        setIsReconnecting(false);
+        return;
+      }
+      if (exit) {
+        // Room ended by the host, or we were removed: clean exit screen,
+        // never "Media Connection Error" with a retry into a dead room.
+        enterExit(exit, { clearSession: true });
         return;
       }
       roomRef.current = null;
@@ -1825,14 +1850,28 @@ export function RoomView({
 
   const handleEndRoom = async (): Promise<boolean> => {
     hostActionPending("Ending room…");
+    endingRoomRef.current = true;
+    endedDisconnectDuringEndRef.current = false;
     const { ok, error } = await roomApiPost("end", {});
+    endingRoomRef.current = false;
     if (!ok) {
-      hostActionFailed(error || "Could not end the room. Please try again.");
+      if (endedDisconnectDuringEndRef.current) {
+        // Media room was closed but the end didn't complete: offer a
+        // reconnect (which recreates it) so the host can retry ending.
+        setConnectingError(
+          "The media room closed, but ending the room didn't finish. Reconnect and try ending it again.",
+        );
+        setConnectionStage("failed");
+      } else {
+        hostActionFailed(error || "Could not end the room. Please try again.");
+      }
       return false;
     }
-    // Notify peers while still connected, then stop media and show the
-    // ended screen (no alert, no live mic/camera behind a dialog).
-    await sendHostBroadcast("room_ended").catch(() => false);
+    // The server already deleted the LiveKit room, which disconnects
+    // everyone (host included) with ROOM_DELETED — peers show the ended
+    // screen from that, so no post-end broadcast is needed (or possible:
+    // awaiting publishData on the dead room used to strand the host on
+    // the connection-error screen). Show the clean ended screen now.
     cleanupKrisp().catch(() => {});
     enterExit("ended", { clearSession: true });
     return true;

@@ -101,7 +101,7 @@ export const joinRoomWithPasswordSchema = z.object({
 export const mediaQueueAddSchema = z.object({
   ...authFields,
   action: z.literal("add"),
-  sourceType: z.enum(["youtube", "direct"]),
+  sourceType: z.enum(["youtube", "spotify", "soundcloud", "direct"]),
   sourceUrl: z.string().trim().min(1).max(2048),
   title: safeText(z.string().trim().min(1).max(200)),
 }).strict();

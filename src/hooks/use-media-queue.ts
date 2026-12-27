@@ -15,7 +15,7 @@ interface UseMediaQueueOptions {
 }
 interface QueueApiItem {
   id: string;
-  sourceType: "youtube" | "direct";
+  sourceType: "youtube" | "spotify" | "soundcloud" | "direct";
   sourceUrl: string;
   title: string;
   ownerParticipantId: string;
@@ -78,7 +78,7 @@ export function useMediaQueue({
   const applySnapshot = useCallback((snapshot: QueueSnapshot) => {
     const nextQueue: MediaQueueItem[] = snapshot.items.map((item) => ({
       id: item.id,
-      type: item.sourceType === "youtube" ? "youtube" : "url",
+      type: item.sourceType === "direct" ? "url" : item.sourceType,
       title: item.title,
       src: item.sourceUrl,
       addedBy: item.ownerParticipantId,
@@ -211,7 +211,7 @@ export function useMediaQueue({
           body: JSON.stringify({
             ...auth,
             action: "add",
-            sourceType: item.type === "youtube" ? "youtube" : "direct",
+            sourceType: item.type === "url" || item.type === "file" ? "direct" : item.type,
             sourceUrl: item.src,
             title: item.title,
           }),
@@ -221,7 +221,13 @@ export function useMediaQueue({
           await refresh();
         } else {
           const data = await response.json().catch(() => null);
-          setLastError(data?.error || "Could not add that media to the queue.");
+          // API errors are { error: "SOME_CODE", code, message } — show the
+          // human message, never the raw code (users saw "INVALID_MEDIA_SOURCE").
+          setLastError(
+            typeof data?.message === "string" && data.message
+              ? data.message
+              : "Could not add that media to the queue. Check the link and try again.",
+          );
         }
       } catch {
         setLastError("Could not add that media. Check your connection.");

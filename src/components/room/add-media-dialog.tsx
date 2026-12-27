@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { X, Youtube, Link, Plus, AlertCircle } from "lucide-react";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { MediaQueueItem } from "@/types";
-import { extractYouTubeVideoId, validateDirectMediaUrl } from "@/lib/media-source-validation";
+import { detectMediaSource } from "@/lib/media-source-validation";
 
 interface AddMediaDialogProps {
   isOpen: boolean;
@@ -42,58 +42,47 @@ export function AddMediaDialog({
     if (submittingRef.current) return;
     setError(null);
 
-    if (activeTab === "youtube") {
-      if (!youtubeInput.trim()) {
-        setError("Please enter a YouTube URL or video ID.");
-        return;
-      }
-      const videoId = extractYouTubeVideoId(youtubeInput.trim());
-      if (!videoId) {
-        setError("Could not extract a valid YouTube video ID from the input.");
-        return;
-      }
-      submittingRef.current = true;
-      onAddItem({
-        type: "youtube",
-        title: youtubeTitle.trim() || "YouTube Video",
-        src: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1`,
-        addedBy: localParticipantId,
-        addedByName: localDisplayName,
-      });
-      setYoutubeInput("");
-      setYoutubeTitle("");
-      onClose();
+    // Detect the real source from the pasted link, whichever tab it was
+    // pasted into: a YouTube/Spotify/SoundCloud link must never be sent as
+    // a direct file (and vice versa). The server re-validates and stores
+    // the canonical URL.
+    const isYoutubeTab = activeTab === "youtube";
+    const input = (isYoutubeTab ? youtubeInput : urlInput).trim();
+    const title = (isYoutubeTab ? youtubeTitle : urlTitle).trim();
+    if (!input) {
+      setError(isYoutubeTab ? "Please enter a YouTube, Spotify, or SoundCloud link." : "Please enter a media URL.");
       return;
     }
-
-    if (activeTab === "url") {
-      if (!urlInput.trim()) {
-        setError("Please enter a video URL.");
-        return;
-      }
-      const validatedUrl = validateDirectMediaUrl(urlInput);
-      if (!validatedUrl.ok) {
-        setError(validatedUrl.reason);
-        return;
-      }
-      submittingRef.current = true;
-      onAddItem({
-        type: "url",
-        title: urlTitle.trim() || urlInput.trim().split("/").pop() || "Video",
-        src: validatedUrl.url,
-        addedBy: localParticipantId,
-        addedByName: localDisplayName,
-      });
-      setUrlInput("");
-      setUrlTitle("");
-      onClose();
+    const detected = detectMediaSource(input);
+    if (detected.sourceType === null) {
+      setError(detected.reason);
       return;
     }
-
+    const defaultTitle =
+      detected.sourceType === "youtube"
+        ? "YouTube Video"
+        : detected.sourceType === "spotify"
+          ? "Spotify"
+          : detected.sourceType === "soundcloud"
+            ? "SoundCloud"
+            : input.split("/").pop() || "Video";
+    submittingRef.current = true;
+    onAddItem({
+      type: detected.sourceType === "direct" ? "url" : detected.sourceType,
+      title: title || defaultTitle,
+      src: detected.canonicalUrl,
+      addedBy: localParticipantId,
+      addedByName: localDisplayName,
+    });
+    setYoutubeInput("");
+    setYoutubeTitle("");
+    setUrlInput("");
+    setUrlTitle("");
+    onClose();
   };
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-    { id: "youtube", label: "YouTube", icon: <Youtube className="w-3.5 h-3.5" /> },
+    { id: "youtube", label: "YouTube / Music", icon: <Youtube className="w-3.5 h-3.5" /> },
     { id: "url", label: "Video URL", icon: <Link className="w-3.5 h-3.5" /> },
   ];
 
@@ -144,7 +133,7 @@ export function AddMediaDialog({
           {activeTab === "youtube" && (
             <>
               <div>
-                <label htmlFor="add-media-youtube" className="block text-xs text-gray-300 mb-1.5">YouTube URL or Video ID</label>
+                <label htmlFor="add-media-youtube" className="block text-xs text-gray-300 mb-1.5">YouTube, Spotify, or SoundCloud link</label>
                 <input
                   id="add-media-youtube"
                   data-autofocus
@@ -152,7 +141,7 @@ export function AddMediaDialog({
                   type="text"
                   value={youtubeInput}
                   onChange={(e) => setYoutubeInput(e.target.value)}
-                  placeholder="https://youtube.com/watch?v=... or video ID"
+                  placeholder="YouTube, open.spotify.com, or soundcloud.com link"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
@@ -197,7 +186,7 @@ export function AddMediaDialog({
           )}
 
           <p className="text-[11px] text-gray-300">
-            Local files can&apos;t be queued — there&apos;s no shared upload. Use screen sharing for a local file, or add a hosted MP4/WebM URL.
+            YouTube links play in sync. Spotify and SoundCloud embeds play per person — everyone presses play in the player. Local files can&apos;t be queued; use screen sharing for those.
           </p>
           <button
             onClick={handleAdd}

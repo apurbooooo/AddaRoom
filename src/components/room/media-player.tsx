@@ -3,6 +3,7 @@
 import React, { useRef, useEffect, useState } from "react";
 import { Play, Pause } from "lucide-react";
 import { MediaQueueItem } from "@/types";
+import { parseSoundCloudUrl, parseSpotifyUrl } from "@/lib/media-source-validation";
 
 interface MediaPlayerProps {
   item: MediaQueueItem;
@@ -187,7 +188,7 @@ export function MediaPlayer({
   // Sync isPlaying → video element; also (re)start on source change.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || item.type === "youtube") return;
+    if (!video || item.type === "youtube" || item.type === "spotify" || item.type === "soundcloud") return;
     setVideoError(null);
     if (isPlayingRef.current) {
       video.play().catch(() => {
@@ -228,6 +229,32 @@ export function MediaPlayer({
     if (!video) return;
     onTimeUpdate?.(video.currentTime);
   };
+
+  if (item.type === "spotify" || item.type === "soundcloud") {
+    // Re-derive the embed URL from the validated canonical link; never
+    // iframe an arbitrary stored src.
+    const embedUrl =
+      item.type === "spotify" ? parseSpotifyUrl(item.src)?.embedUrl : parseSoundCloudUrl(item.src)?.embedUrl;
+    const label = item.type === "spotify" ? "Spotify" : "SoundCloud";
+    if (!embedUrl) {
+      return <div role="alert" className="grid h-full place-items-center bg-black p-6 text-sm text-rose-300">This {label} link could not be embedded.</div>;
+    }
+    return (
+      <div className="relative w-full h-full flex flex-col bg-black">
+        <iframe
+          key={embedUrl}
+          src={embedUrl}
+          title={`${item.title} ${label} player`}
+          className="w-full flex-1 min-h-0 border-0"
+          allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+          loading="lazy"
+        />
+        <div className="px-3 py-1.5 bg-black/70 text-xs text-gray-300 text-center">
+          {label} embeds play per person — press play in the player to listen together
+        </div>
+      </div>
+    );
+  }
 
   if (item.type === "youtube") {
     return (

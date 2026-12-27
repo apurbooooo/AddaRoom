@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Youtube, Link, Film, Trash2, Play, Plus } from "lucide-react";
+import { Youtube, Link, Film, Trash2, Play, Plus, Music2, AudioLines } from "lucide-react";
 import { MediaQueueItem } from "@/types";
 
 interface MediaQueuePanelProps {
@@ -19,6 +19,10 @@ function typeIcon(type: MediaQueueItem["type"]) {
   switch (type) {
     case "youtube":
       return <Youtube className="w-3.5 h-3.5 text-rose-400 flex-shrink-0" />;
+    case "spotify":
+      return <Music2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />;
+    case "soundcloud":
+      return <AudioLines className="w-3.5 h-3.5 text-orange-400 flex-shrink-0" />;
     case "url":
       return <Link className="w-3.5 h-3.5 text-violet-300 flex-shrink-0" />;
     case "file":

@@ -16,6 +16,11 @@ const YOUTUBE_HOSTS = new Set([
   "music.youtube.com",
   "youtu.be",
   "www.youtu.be",
+  // The add-media dialog historically rewrote YouTube links to the
+  // privacy-enhanced embed host before sending them to the server, which
+  // then rejected its own client's URL. Accept it (exact match only).
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
 ]);
 
 export function extractYouTubeVideoId(input: string): string | null {
@@ -102,6 +107,113 @@ export function isBlockedMediaHost(hostname: string): boolean {
   return false;
 }
 
+
+const SPOTIFY_HOSTS = new Set(["open.spotify.com", "play.spotify.com"]);
+const SPOTIFY_KINDS = new Set(["track", "album", "playlist", "episode", "show", "artist"]);
+
+export interface SpotifySource { kind: string; id: string; canonicalUrl: string; embedUrl: string }
+
+/** Parse a Spotify share URL (open.spotify.com[/intl-xx]/track/<22-char id>). */
+export function parseSpotifyUrl(input: string): SpotifySource | null {
+  try {
+    const url = new URL(input.trim());
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (!SPOTIFY_HOSTS.has(url.hostname.toLowerCase())) return null;
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (segments[0]?.startsWith("intl-")) segments.shift();
+    const [kind, id] = segments;
+    if (!kind || !SPOTIFY_KINDS.has(kind) || !id || !/^[A-Za-z0-9]{22}$/.test(id)) return null;
+    return {
+      kind,
+      id,
+      canonicalUrl: `https://open.spotify.com/${kind}/${id}`,
+      embedUrl: `https://open.spotify.com/embed/${kind}/${id}?utm_source=generator`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const SOUNDCLOUD_HOSTS = new Set(["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"]);
+// First path segments that are SoundCloud site pages, not artist profiles.
+const SOUNDCLOUD_RESERVED = new Set([
+  "discover", "upload", "you", "stream", "search", "settings", "pages",
+  "mobile", "charts", "tags", "people", "messages", "notifications",
+  "imprint", "terms-of-use", "cookie-policy", "jobs", "press",
+]);
+
+export interface SoundCloudSource { canonicalUrl: string; embedUrl: string }
+
+/** Parse a SoundCloud track/set URL (soundcloud.com/<artist>/<track|sets/name>). */
+export function parseSoundCloudUrl(input: string): SoundCloudSource | null {
+  try {
+    const url = new URL(input.trim());
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (!SOUNDCLOUD_HOSTS.has(url.hostname.toLowerCase())) return null;
+    const segments = url.pathname.split("/").filter(Boolean);
+    const slug = /^[a-z0-9][a-z0-9_-]*$/i;
+    const isTrack = segments.length === 2;
+    const isSet = segments.length === 3 && segments[1] === "sets";
+    if (!isTrack && !isSet) return null;
+    if (!segments.every((segment) => slug.test(segment))) return null;
+    if (SOUNDCLOUD_RESERVED.has(segments[0].toLowerCase())) return null;
+    const canonicalUrl = `https://soundcloud.com/${segments.join("/")}`;
+    return {
+      canonicalUrl,
+      embedUrl:
+        `https://w.soundcloud.com/player/?url=${encodeURIComponent(canonicalUrl)}` +
+        `&color=%2322d3ee&auto_play=false&hide_related=true&show_comments=false&show_user=true&visual=false`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type DetectedMediaSource =
+  | { sourceType: "youtube" | "spotify" | "soundcloud"; canonicalUrl: string }
+  | { sourceType: "direct"; canonicalUrl: string }
+  | { sourceType: null; reason: string };
+
+/**
+ * Detect what a pasted link is, whichever tab it was pasted into, so a
+ * YouTube/Spotify/SoundCloud link is never sent down the direct-file path
+ * (where it would be rejected or queued as an unplayable "video file").
+ */
+export function detectMediaSource(input: string): DetectedMediaSource {
+  const value = input.trim();
+  const youtubeId = extractYouTubeVideoId(value);
+  if (youtubeId) {
+    return { sourceType: "youtube", canonicalUrl: `https://www.youtube.com/watch?v=${youtubeId}` };
+  }
+  const spotify = parseSpotifyUrl(value);
+  if (spotify) return { sourceType: "spotify", canonicalUrl: spotify.canonicalUrl };
+  const soundcloud = parseSoundCloudUrl(value);
+  if (soundcloud) return { sourceType: "soundcloud", canonicalUrl: soundcloud.canonicalUrl };
+  // A link on a known provider host that didn't parse is a malformed
+  // provider link, not a direct file — say so instead of queueing a page.
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" && (YOUTUBE_HOSTS.has(host) || SPOTIFY_HOSTS.has(host) || SOUNDCLOUD_HOSTS.has(host))) {
+      return { sourceType: null, reason: "Use the https version of that link." };
+    }
+    if (YOUTUBE_HOSTS.has(host)) {
+      return { sourceType: null, reason: "That YouTube link doesn't contain a valid video ID. Paste a watch, youtu.be, Shorts, or Music link." };
+    }
+    if (SPOTIFY_HOSTS.has(host) || host.endsWith(".spotify.com")) {
+      return { sourceType: null, reason: "That Spotify link isn't a track, album, playlist, episode, show, or artist link we can queue." };
+    }
+    if (SOUNDCLOUD_HOSTS.has(host) || host.endsWith(".soundcloud.com")) {
+      return { sourceType: null, reason: "That SoundCloud link isn't a track or set link we can queue. Paste the full soundcloud.com track URL." };
+    }
+  } catch {
+    return { sourceType: null, reason: "Enter a valid https URL." };
+  }
+  const direct = validateDirectMediaUrl(value);
+  if (!direct.ok) return { sourceType: null, reason: direct.reason };
+  return { sourceType: "direct", canonicalUrl: direct.url };
+}
+
 export function validateDirectMediaUrl(input: string): { ok: true; url: string } | { ok: false; reason: string } {
   let url: URL;
   try {
@@ -114,6 +226,15 @@ export function validateDirectMediaUrl(input: string): { ok: true; url: string }
   }
   if (url.username || url.password) {
     return { ok: false, reason: "Media URLs with embedded credentials are not allowed." };
+  }
+  const host = url.hostname.toLowerCase();
+  if (YOUTUBE_HOSTS.has(host) || SPOTIFY_HOSTS.has(host) || SOUNDCLOUD_HOSTS.has(host)) {
+    return { ok: false, reason: "That is a YouTube, Spotify, or SoundCloud page link, not a direct video file. Paste it in the YouTube / Music tab and it will be queued as an embed." };
+  }
+  // Lookalike provider hosts (fakeyoutube.com, youtube.com.evil.test) must
+  // not slip through as extensionless "direct" media either.
+  if (/youtube|youtu\.be|spotify|soundcloud/.test(host)) {
+    return { ok: false, reason: "That link's domain only looks like YouTube, Spotify, or SoundCloud — it isn't. Check the link and try again." };
   }
   if (isBlockedMediaHost(url.hostname)) {
     return { ok: false, reason: "Media URLs pointing at private or local network addresses are not allowed." };

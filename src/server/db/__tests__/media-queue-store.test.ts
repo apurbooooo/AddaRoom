@@ -9,6 +9,19 @@ describe("media queue repository", () => {
     expect(snapshot.items[0].id).toBe(item.id);
     expect(snapshot.playback?.currentItemId).toBe(item.id);
   });
+  it("accepts the nocookie embed URL the add-media dialog sends", async () => {
+    const store = new MediaQueueStore();
+    const item = await store.addItem({ roomCode: "queue-test-yt", sourceType: "youtube", sourceUrl: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1", title: "Video", ownerParticipantId: "part-owner" });
+    expect(item.sourceUrl).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  });
+  it("accepts and canonicalizes Spotify and SoundCloud links", async () => {
+    const store = new MediaQueueStore();
+    const spotify = await store.addItem({ roomCode: "queue-test-sp", sourceType: "spotify", sourceUrl: "https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=x", title: "Song", ownerParticipantId: "part-owner" });
+    expect(spotify.sourceUrl).toBe("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC");
+    const soundcloud = await store.addItem({ roomCode: "queue-test-sc", sourceType: "soundcloud", sourceUrl: "https://soundcloud.com/artist/track", title: "Song", ownerParticipantId: "part-owner" });
+    expect(soundcloud.sourceUrl).toBe("https://soundcloud.com/artist/track");
+    await expect(store.addItem({ roomCode: "queue-test-sp", sourceType: "spotify", sourceUrl: "https://open.spotify.com.evil.example/track/4uLU6hMCjMI75M1A2tKUQC", title: "Song", ownerParticipantId: "part-owner" })).rejects.toThrow(/Spotify/);
+  });
   it("rejects unsupported direct URLs before persistence", async () => {
     const store = new MediaQueueStore();
     await expect(store.addItem({ roomCode: "queue-test-2", sourceType: "direct", sourceUrl: "file:///private/movie.mp4", title: "Movie", ownerParticipantId: "part-owner" })).rejects.toThrow();

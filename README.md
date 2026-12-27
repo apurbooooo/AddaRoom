@@ -25,7 +25,7 @@
 - **Krisp noise cancellation**: Optional AI noise filter (lazy-loaded, with honest loading/unsupported/failed states) on top of the browser's built-in noise suppression.
 - **Screen sharing**: Requested presets up to 1080p @ 30–60 FPS with adaptive streaming and shared system/tab audio where the browser supports it. Actual quality depends on device, browser, and network.
 - **Floating chat overlay**: Chat normally in the side drawer, or float live semi-transparent messages over the shared screen with customizable position, opacity, and fade-out.
-- **Watch party / media queue**: Queue YouTube videos or direct HTTPS media URLs and watch in sync; playback state is server-authoritative so everyone stays together.
+- **Watch party / media queue**: Queue YouTube videos (synced), Spotify/SoundCloud embeds (per-person playback), or direct HTTPS media URLs; playback state is server-authoritative so everyone stays together.
 - **Reactions & raise hand**: Floating emoji reactions and a raise-hand indicator, sent over LiveKit data channels.
 - **Host controls (server-authorized)**: Change the room title, lock/unlock entry, set or remove an optional **room password** (stored only as a bcrypt hash), mute participants, transfer the host role, and end the room for everyone.
 - **Network stats**: Connection quality indicators (RTT, and packet loss / jitter / bitrate / resolution / FPS where the browser's WebRTC stats expose them).

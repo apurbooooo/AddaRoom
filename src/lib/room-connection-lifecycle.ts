@@ -25,6 +25,31 @@ export function isDuplicateIdentityReason(reason: unknown): boolean {
   return false;
 }
 
+export type DisconnectExitKind = "duplicate" | "ended" | "kicked";
+
+/**
+ * Map a LiveKit disconnect reason to a clean exit screen, or null for a
+ * genuine connection failure. ROOM_DELETED (5) is how everyone — host
+ * included — learns the room ended: the end-room API deletes the LiveKit
+ * room before responding, so a data-channel "room_ended" broadcast sent
+ * afterwards can never arrive. PARTICIPANT_REMOVED (4) is a kick.
+ */
+export function classifyDisconnectReason(reason: unknown): DisconnectExitKind | null {
+  if (isDuplicateIdentityReason(reason)) return "duplicate";
+  if (reason === 5) return "ended";
+  if (reason === 4) return "kicked";
+  const text =
+    typeof reason === "string"
+      ? reason
+      : reason && typeof reason === "object" && typeof (reason as { name?: unknown }).name === "string"
+        ? ((reason as { name: string }).name as string)
+        : "";
+  const upper = text.toUpperCase();
+  if (upper.includes("ROOM_DELETED") || upper.includes("ROOM_CLOSED")) return "ended";
+  if (upper.includes("PARTICIPANT_REMOVED") || upper.includes("REMOVED")) return "kicked";
+  return null;
+}
+
 /** Human-readable disconnect reason; never "[object Object]". */
 export function describeDisconnectReason(reason: unknown): string {
   if (isDuplicateIdentityReason(reason)) {

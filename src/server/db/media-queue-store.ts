@@ -1,9 +1,9 @@
 import postgres from "postgres";
 import { generateSecureId } from "@/lib/crypto";
-import { extractYouTubeVideoId, validateDirectMediaUrl } from "@/lib/media-source-validation";
+import { extractYouTubeVideoId, parseSoundCloudUrl, parseSpotifyUrl, validateDirectMediaUrl } from "@/lib/media-source-validation";
 import { postgresSslOption } from "./postgres-url";
 
-export type QueueSourceType = "youtube" | "direct";
+export type QueueSourceType = "youtube" | "spotify" | "soundcloud" | "direct";
 export type PlaybackState = "playing" | "paused";
 
 export interface QueueItemRecord {
@@ -71,6 +71,16 @@ function validateSource(sourceType: QueueSourceType, sourceUrl: string): string 
     const id = extractYouTubeVideoId(sourceUrl);
     if (!id) throw new InvalidMediaSourceError("Unsupported or invalid YouTube URL.");
     return `https://www.youtube.com/watch?v=${id}`;
+  }
+  if (sourceType === "spotify") {
+    const spotify = parseSpotifyUrl(sourceUrl);
+    if (!spotify) throw new InvalidMediaSourceError("Unsupported or invalid Spotify URL. Paste an open.spotify.com track, album, playlist, episode, show, or artist link.");
+    return spotify.canonicalUrl;
+  }
+  if (sourceType === "soundcloud") {
+    const soundcloud = parseSoundCloudUrl(sourceUrl);
+    if (!soundcloud) throw new InvalidMediaSourceError("Unsupported or invalid SoundCloud URL. Paste a soundcloud.com track or set link.");
+    return soundcloud.canonicalUrl;
   }
   const result = validateDirectMediaUrl(sourceUrl);
   if (!result.ok) throw new InvalidMediaSourceError(result.reason);

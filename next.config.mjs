@@ -55,8 +55,8 @@ const contentSecurityPolicy = [
   // configured host; Krisp workers/model use blob:/data:; Vercel vitals
   // endpoint is allowed for Speed Insights if enabled.
   `connect-src 'self' blob: data: ${liveKitConnectSources()} https://vitals.vercel-insights.com`,
-  // YouTube watch-party embeds (privacy-enhanced host is used by the app).
-  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+  // Watch-party embeds: YouTube (privacy-enhanced host), Spotify, SoundCloud.
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://w.soundcloud.com",
   // Krisp noise filter runs in a worker created from a blob: URL.
   "worker-src 'self' blob:",
   "child-src 'self' blob:",

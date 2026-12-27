@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  classifyDisconnectReason,
   createRoomConnectionAttempt,
   describeDisconnectReason,
   isDuplicateIdentityReason,
@@ -96,6 +97,17 @@ describe("room connection lifecycle", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(client.disconnect).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
+  });
+
+  it("classifies room-ended and kicked disconnects as clean exits, not errors", () => {
+    expect(classifyDisconnectReason(5)).toBe("ended"); // ROOM_DELETED
+    expect(classifyDisconnectReason("ROOM_DELETED")).toBe("ended");
+    expect(classifyDisconnectReason(4)).toBe("kicked"); // PARTICIPANT_REMOVED
+    expect(classifyDisconnectReason("PARTICIPANT_REMOVED")).toBe("kicked");
+    expect(classifyDisconnectReason(2)).toBe("duplicate");
+    expect(classifyDisconnectReason(0)).toBeNull();
+    expect(classifyDisconnectReason(9)).toBeNull();
+    expect(classifyDisconnectReason(undefined)).toBeNull();
   });
 
   it("recognizes duplicate-identity disconnects with a friendly message", () => {
