@@ -60,7 +60,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
       setFoundCode(code);
       setState("found");
       stopCamera();
-      window.setTimeout(() => onCode(code), 700);
+      window.setTimeout(() => onCode(code), 450);
     },
     [onCode, stopCamera],
   );
@@ -115,13 +115,26 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         const loop = (now: number) => {
           if (cancelled || foundRef.current) return;
           rafRef.current = requestAnimationFrame(loop);
-          if (now - lastScanAt < 80) return;
+          if (now - lastScanAt < 50) return;
           lastScanAt = now;
           if (!video.videoWidth || !ctx) return;
-          const scale = Math.min(1, 1024 / video.videoWidth);
-          canvas.width = Math.round(video.videoWidth * scale);
-          canvas.height = Math.round(video.videoHeight * scale);
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          // Center square crop (where the viewfinder is) at up to 900px:
+          // denser QR modules stay readable and jsQR has fewer pixels.
+          const side = Math.min(video.videoWidth, video.videoHeight);
+          const out = Math.min(900, side);
+          canvas.width = out;
+          canvas.height = out;
+          ctx.drawImage(
+            video,
+            (video.videoWidth - side) / 2,
+            (video.videoHeight - side) / 2,
+            side,
+            side,
+            0,
+            0,
+            out,
+            out,
+          );
           if (detector) {
             detector
               .detect(canvas)
