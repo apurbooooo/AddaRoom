@@ -1,46 +1,41 @@
 # Testing Guide
 
-AddaRoom includes unit tests powered by **Vitest**. There are no live PostgreSQL or LiveKit integration tests in the current suite.
+AddaRoom uses **Vitest** unit tests plus ESLint and TypeScript checks. Be precise about coverage: the suite exercises logic against the **in-memory store** and pure modules. There are currently **no live PostgreSQL integration tests, no live LiveKit integration tests, and no browser E2E tests**, so the production Postgres path and real two-device media still need manual smoke testing.
 
 ---
 
-## Running Tests
+## Running Checks
 
-Run the full test suite once:
 ```bash
-pnpm test
+pnpm lint        # ESLint 9 flat config (eslint.config.mjs); next lint is gone
+pnpm typecheck   # tsc --noEmit
+pnpm test        # Vitest, single run
+pnpm test:watch  # Vitest watch mode
+pnpm build       # production build (dummy env is enough for a compile check)
 ```
 
-Run tests in watch mode during development:
-```bash
-pnpm test:watch
-```
+Lint policy: Next.js core-web-vitals + TypeScript rules; real-bug rules are errors, while `any`/unused-vars are warnings (exit code stays 0) until the warning count is burned down.
 
 ---
 
-## Verified Test Cases
+## What the Unit Tests Cover
 
-The test suite covers the core application lifecycle and invariants:
+- **Room lifecycle (in-memory store)**: room creation with unpredictable codes (`xxxxx-xxxxx`, ~49.5 bits), host association with hashed session credentials, 24-hour expiry, ended/locked rooms rejecting joins.
+- **Strict capacity (2, 3, 4, 6)**: full rooms reject further joins (including concurrent-join races against the memory store); cross-room host transfer is rejected.
+- **Room passwords**: bcrypt set/verify/clear, wrong-password rejection.
+- **Sessions**: valid session secrets resume participants; invalid/kicked sessions are rejected; constant-time verification path.
+- **Data-channel authorization**: host-command packets are accepted only from the verified host identity (or server topic), with consistency checks.
+- **Media queue**: add/remove/playback authorization and optimistic-concurrency behavior against the in-memory queue store; YouTube/direct-URL source validation.
+- **Input validation**: Zod schemas for titles, display names, capacities, avatar allowlist, and route-level 400s.
+- **Rate limiting**: bucket behavior (mocked/in-memory), IP HMAC hashing.
+- **Network stats / telemetry parsing** and screen-share capture presets (requested 1080p/30, 1080p/60, Auto).
 
-1. **Room Creation & Host Association**:
-   - Generates unpredictable 10-character codes (`xxxxx-xxxxx`, about 49.5 bits from the configured alphabet).
-   - Assigns creator as verified host with hashed session credentials.
-2. **Strict Capacity Enforcement (2, 3, 4, 6)**:
-   - Verifies that 2-person rooms reject a 3rd participant.
-   - Verifies that 6-person rooms accept exactly 6 participants and reject a 7th participant with `RoomFullError` (HTTP 409).
-3. **Room Lock Protection**:
-   - Locked rooms reject incoming joins with `RoomLockedError` (HTTP 403).
-4. **Room Expiration & Termination**:
-   - Ended rooms reject joins with `RoomEndedError` (HTTP 410).
-5. **Host Privileges & Transfer**:
-   - Host transfer safely promotes a new member and updates room ownership.
-6. **In-memory Capacity Concurrency and Host Transfer Boundaries**:
-   - Concurrent joins cannot exceed the memory store capacity.
-   - Host transfer rejects a participant from another room.
-7. **Screen-share Capture Presets**:
-   - Checks requested 1080p/30, optional 1080p/60, and browser-default Auto capture settings.
-8. **Session Resumption & Timing-Safe Verification**:
-   - Ensures valid session secrets can resume disconnected participants, while invalid secrets are rejected.
-9. **Input Validation**:
-   - Enforces Zod schemas for titles, display names, and allowed capacity values.
+## Known Gaps (do not over-claim)
 
+- No tests against a real PostgreSQL database (row-lock capacity, pooler behavior, migrations) — the exact path production uses.
+- No LiveKit token mint/verify integration tests and no live SFU tests; token TTL (2h) and grants are only checked indirectly.
+- Almost no HTTP route tests (host 403s, password join over HTTP, 429s are largely untested at the route layer).
+- No component/DOM tests and no Playwright E2E; two-participant sync, real mic/camera, and screen share require manual two-device testing.
+- Some older tests simulate logic locally instead of importing app code; treat their pass status accordingly and prefer replacing them with tests of real modules.
+
+When reporting results, state which of lint/typecheck/unit/build/browser/device checks actually ran.

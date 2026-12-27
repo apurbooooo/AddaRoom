@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Mic,
   MicOff,
@@ -71,12 +71,6 @@ interface RoomControlBarProps {
   onLeaveRoom: () => void;
 }
 
-/** Detect mobile viewport for flip camera button visibility */
-function isMobileViewport(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.innerWidth < 768;
-}
-
 export function RoomControlBar({
   isMicEnabled,
   isVideoEnabled,
@@ -129,6 +123,18 @@ export function RoomControlBar({
 
   const reactionsList = ["❤️", "😂", "👏", "😮", "👍", "🔥"];
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setShowReactions(false);
+      setShowQualityMenu(false);
+      setShowAudioSettings(false);
+      setShowMobileMore(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleToggleSound = () => {
     const next = !soundOn;
     soundManager.setEnabled(next);
@@ -159,7 +165,7 @@ export function RoomControlBar({
     >
       {/* Mobile Screen share warning toast */}
       {mobileScreenShareWarning && (
-        <div className="absolute -top-14 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-amber-500/90 text-black font-semibold text-xs shadow-xl animate-in fade-in duration-200 text-center max-w-sm">
+        <div role="alert" className="absolute -top-14 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-amber-500/90 text-black font-semibold text-xs shadow-xl animate-in fade-in duration-200 text-center max-w-sm">
           {mobileScreenShareWarning}
         </div>
       )}
@@ -170,6 +176,8 @@ export function RoomControlBar({
           {reactionsList.map((emoji) => (
             <button
               key={emoji}
+              type="button"
+              aria-label={`Send reaction ${emoji}`}
               onClick={() => {
                 onSendReaction(emoji);
                 setShowReactions(false);
@@ -181,6 +189,9 @@ export function RoomControlBar({
           ))}
           <div className="h-6 w-[1px] bg-[#2a2a2a] mx-1" />
           <button
+            type="button"
+            aria-label={isHandRaised ? "Lower hand" : "Raise hand"}
+            aria-pressed={isHandRaised}
             onClick={() => {
               onToggleHandRaise();
               setShowReactions(false);
@@ -199,7 +210,7 @@ export function RoomControlBar({
       {/* Quality preset menu popover */}
       {showQualityMenu && (
         <div className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 w-48 p-2 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl text-xs space-y-1 z-50 animate-in fade-in duration-150">
-          <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+          <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-gray-300">
             Screen Share Mode
           </p>
           {(
@@ -213,6 +224,8 @@ export function RoomControlBar({
           ).map(([mode, label]) => (
             <button
               key={mode}
+              type="button"
+              aria-pressed={qualityMode === mode}
               onClick={() => {
                 onChangeQualityMode(mode);
                 setShowQualityMenu(false);
@@ -230,16 +243,17 @@ export function RoomControlBar({
       )}
 
       {/* Desktop Bar (sm: and up) */}
-      <div className="hidden sm:flex max-w-6xl mx-auto items-center justify-between gap-4 min-w-0">
+      <div className="hidden sm:flex max-w-6xl mx-auto items-center justify-between gap-2 lg:gap-4 min-w-0 overflow-x-auto pb-0.5">
         {/* Left Side: Room Extras (Invite, Host Controls, Sound, Noise) */}
         <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           <button
             onClick={onOpenInvite}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111111] hover:bg-[#1a1a1a] border border-[#2a2a2a] text-gray-200 text-xs font-semibold transition-colors min-h-[44px]"
             title="Invite Friends"
+            aria-label="Invite friends"
           >
             <Share2 className="w-4 h-4 text-brand" />
-            <span className="hidden sm:inline">Invite</span>
+            <span className="hidden lg:inline">Invite</span>
           </button>
 
           {isHost && (
@@ -247,18 +261,21 @@ export function RoomControlBar({
               onClick={onOpenHostControls}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-500/10 hover:bg-violet-500/15 border border-violet-400/25 text-violet-200 text-xs font-semibold transition-colors min-h-[44px]"
               title="Host Controls"
+              aria-label="Open host controls"
             >
               <Crown className="w-4 h-4 text-violet-300" />
-              <span className="hidden sm:inline">Host</span>
+              <span className="hidden lg:inline">Host</span>
             </button>
           )}
 
           <button
             onClick={handleToggleSound}
-            className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-[#1a1a1a] transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+            className="p-2 rounded-xl text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
             title={soundOn ? "Mute Sound Effects" : "Enable Sound Effects"}
+            aria-label={soundOn ? "Mute sound effects" : "Enable sound effects"}
+            aria-pressed={soundOn}
           >
-            {soundOn ? <Volume2 className="w-4 h-4 text-gray-300" /> : <VolumeX className="w-4 h-4 text-gray-500" />}
+            {soundOn ? <Volume2 className="w-4 h-4 text-gray-300" /> : <VolumeX className="w-4 h-4 text-gray-300" />}
           </button>
 
         </div>
@@ -275,7 +292,7 @@ export function RoomControlBar({
               aria-expanded={showAudioSettings}
             >
               <Settings2 className="w-5 h-5 text-brand" />
-              <span className="hidden sm:inline text-xs font-semibold">Audio</span>
+              <span className="hidden lg:inline text-xs font-semibold">Audio</span>
               {krispState === "on" && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-black" />
               )}
@@ -290,7 +307,7 @@ export function RoomControlBar({
                 ? "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
                 : isNoiseEnabled
                 ? "bg-brand/15 text-brand border border-brand/40 hover:bg-brand/25"
-                : "bg-[#1a1a1a] text-gray-500 border border-[#2a2a2a] hover:text-gray-300 hover:bg-[#2a2a2a]"
+                : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:text-gray-300 hover:bg-[#2a2a2a]"
             }`}
             title={
               krispState === "on"
@@ -314,7 +331,7 @@ export function RoomControlBar({
             ) : (
               <EarOff className="w-5 h-5" />
             )}
-            <span className="hidden sm:inline text-xs font-semibold whitespace-nowrap">
+            <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">
               {krispState === "on" ? "Krisp ON" : isNoiseEnabled ? "NR On" : "NR Off"}
             </span>
           </button>
@@ -348,6 +365,8 @@ export function RoomControlBar({
                   : "bg-rose-600 hover:bg-rose-500 text-white"
               }`}
               title={isVideoEnabled ? "Turn off Camera" : "Turn on Camera"}
+              aria-label={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
+              aria-pressed={isVideoEnabled}
             >
               {isVideoEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
             </button>
@@ -355,8 +374,9 @@ export function RoomControlBar({
             {onFlipCamera && isVideoEnabled && (
               <button
                 onClick={onFlipCamera}
-                className="px-1.5 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 min-h-[48px] flex items-center justify-center sm:hidden"
+                className="px-2 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 min-h-[48px] min-w-[36px] flex items-center justify-center"
                 title="Flip Camera"
+                aria-label="Flip camera"
               >
                 <FlipHorizontal className="w-3.5 h-3.5" />
               </button>
@@ -383,9 +403,11 @@ export function RoomControlBar({
               className={`px-1.5 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md min-h-[48px] flex items-center justify-center ${
                 isScreenSharing
                   ? "bg-cyan-200 hover:bg-cyan-100 text-slate-950"
-                  : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-400"
+                  : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300"
               }`}
               title="Screen Share Quality Settings"
+              aria-label="Screen share quality settings"
+              aria-expanded={showQualityMenu}
             >
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
@@ -404,13 +426,13 @@ export function RoomControlBar({
                     <Settings2 className="w-4 h-4 text-brand" />
                     Audio &amp; Noise Controls
                   </p>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-gray-300">
                     Two independent filters for microphone audio.
                   </p>
                 </div>
                 <button
                   onClick={() => setShowAudioSettings(false)}
-                  className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-[#1a1a1a] transition-colors"
+                  className="p-1 rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
                   aria-label="Close audio settings"
                 >
                   <X className="w-4 h-4" />
@@ -427,7 +449,7 @@ export function RoomControlBar({
                     <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-brand to-violet-500 transition-[width] duration-100" style={{ width: `${isMicEnabled ? micLevel : 0}%` }} />
                   </div>
                   {microphoneDevices.length > 0 && onSelectMicrophone && (
-                    <label className="block text-[10px] text-gray-400">
+                    <label className="block text-[10px] text-gray-300">
                       Input device
                       <select value={selectedMicId} onChange={(event) => onSelectMicrophone(event.target.value)} className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand">
                         <option value="">System default</option>
@@ -435,26 +457,26 @@ export function RoomControlBar({
                       </select>
                     </label>
                   )}
-                  {!isMicEnabled && <p className="text-[10px] text-gray-500">Turn on your microphone to see live input.</p>}
+                  {!isMicEnabled && <p className="text-[10px] text-gray-300">Turn on your microphone to see live input.</p>}
                 </div>
                 <div className="rounded-xl border border-[#2a2a2a] bg-black p-3 space-y-2">
-                  <div className="flex items-center justify-between"><span className="font-semibold text-white">Notification preferences</span><span className="text-[10px] text-gray-500">This device</span></div>
+                  <div className="flex items-center justify-between"><span className="font-semibold text-white">Notification preferences</span><span className="text-[10px] text-gray-300">This device</span></div>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={soundOn} onChange={handleToggleSound} className="accent-brand" /> Master sound</label>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={chatSoundOn} onChange={(event) => { setChatSoundOn(event.target.checked); soundManager.setChatEnabled(event.target.checked); }} className="accent-brand" /> Chat notifications</label>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={participantSoundOn} onChange={(event) => { setParticipantSoundOn(event.target.checked); soundManager.setParticipantEnabled(event.target.checked); }} className="accent-brand" /> Join / leave</label>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={microphoneSoundOn} onChange={(event) => { setMicrophoneSoundOn(event.target.checked); soundManager.setMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Microphone feedback</label>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={remoteMicrophoneSoundOn} onChange={(event) => { setRemoteMicrophoneSoundOn(event.target.checked); soundManager.setRemoteMicrophoneEnabled(event.target.checked); }} className="accent-brand" /> Remote mic changes</label>
-                  <label className="block text-[10px] text-gray-400">Volume <input aria-label="Notification sound volume" type="range" min="0" max="1" step="0.05" value={soundVolume} onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }} className="mt-1 w-full accent-brand" /></label>
+                  <label className="block text-[10px] text-gray-300">Volume <input aria-label="Notification sound volume" type="range" min="0" max="1" step="0.05" value={soundVolume} onChange={(event) => { const value = Number(event.target.value); setSoundVolume(value); soundManager.setVolume(value); }} className="mt-1 w-full accent-brand" /></label>
                   <label className="flex items-center gap-2 text-[11px] text-gray-300"><input type="checkbox" checked={vibrationOn} onChange={handleToggleVibration} disabled={!soundManager.isVibrationSupported()} className="accent-brand" /> Vibration {soundManager.isVibrationSupported() ? "feedback" : "(unsupported)"}</label>
                 </div>
                 {/* Setting 1: WebRTC Native Browser Noise Suppression */}
                 <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-500" />}
+                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
                       <div>
                         <p className="text-xs font-semibold text-white">Browser Noise Suppression</p>
-                        <p className="text-[10px] text-gray-400">WebRTC echo cancellation &amp; AGC</p>
+                        <p className="text-[10px] text-gray-300">WebRTC echo cancellation &amp; AGC</p>
                       </div>
                     </div>
                     <button
@@ -462,7 +484,7 @@ export function RoomControlBar({
                       disabled={!isBrowserProcessingSupported}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] ${
                         !isBrowserProcessingSupported
-                          ? "bg-zinc-800 text-zinc-500 cursor-not-allowed"
+                          ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
                           : isNoiseEnabled
                           ? "bg-brand text-black hover:bg-cyan-300"
                           : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 border border-[#333]"
@@ -471,7 +493,7 @@ export function RoomControlBar({
                       {!isBrowserProcessingSupported ? "N/A" : isNoiseEnabled ? "ON" : "OFF"}
                     </button>
                   </div>
-                  <p className="text-[11px] text-gray-500 leading-relaxed">
+                  <p className="text-[11px] text-gray-300 leading-relaxed">
                     {isBrowserProcessingSupported
                       ? "Requests native echo cancellation and noise suppression from your browser."
                       : "Browser does not support native audio constraints."}
@@ -482,7 +504,7 @@ export function RoomControlBar({
                 <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Sparkles className={`w-4 h-4 ${krispState === "on" ? "text-brand" : krispState === "loading" ? "text-amber-400 animate-spin" : "text-gray-500"}`} />
+                      <Sparkles className={`w-4 h-4 ${krispState === "on" ? "text-brand" : krispState === "loading" ? "text-amber-400 animate-spin" : "text-gray-300"}`} />
                       <div>
                         <div className="flex items-center gap-1.5">
                           <p className="text-xs font-semibold text-white">Krisp AI Cancellation</p>
@@ -490,7 +512,7 @@ export function RoomControlBar({
                             LiveKit Cloud
                           </span>
                         </div>
-                        <p className="text-[10px] text-gray-400">Deep neural filter for voice isolation</p>
+                        <p className="text-[10px] text-gray-300">Deep neural filter for voice isolation</p>
                       </div>
                     </div>
                     <button
@@ -498,7 +520,7 @@ export function RoomControlBar({
                       disabled={krispState === "loading" || krispState === "unsupported"}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
                         krispState === "unsupported"
-                          ? "bg-zinc-800 text-zinc-500 cursor-not-allowed"
+                          ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
                           : krispState === "loading"
                           ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-wait"
                           : krispState === "on"
@@ -536,7 +558,7 @@ export function RoomControlBar({
                       </p>
                     )}
                     {krispState === "unsupported" && (
-                      <p className="text-gray-500 leading-tight">
+                      <p className="text-gray-300 leading-tight">
                         Requires Safari 17.4+ or a modern Chromium/Firefox browser with AudioWorklet and WebAssembly.
                       </p>
                     )}
@@ -546,7 +568,7 @@ export function RoomControlBar({
                       </p>
                     )}
                     {krispState === "off" && (
-                      <p className="text-gray-500 leading-tight">
+                      <p className="text-gray-300 leading-tight">
                         Model downloads only when enabled. Isolates voice and eliminates background chatter.
                       </p>
                     )}
@@ -567,6 +589,8 @@ export function RoomControlBar({
             onClick={() => setShowReactions((prev) => !prev)}
             className="p-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0"
             title="Send Reaction"
+            aria-label="Send reaction or raise hand"
+            aria-expanded={showReactions}
           >
             <Smile className="w-5 h-5 text-violet-300" />
           </button>
@@ -577,7 +601,7 @@ export function RoomControlBar({
           {/* Fullscreen Toggle */}
           <button
             onClick={onToggleFullscreen}
-            className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-[#1a1a1a] transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center"
+            className="p-2 rounded-xl text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center"
             title={isFullscreenSupported ? isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen" : "Fullscreen is not supported here; rotate the device or use AddaRoom in standalone mode"}
             aria-label={isFullscreenSupported ? isFullscreen ? "Exit fullscreen" : "Enter fullscreen" : "Fullscreen unavailable. Rotate your device for a wider view."}
           >
@@ -649,7 +673,7 @@ export function RoomControlBar({
           {onFlipCamera && isVideoEnabled && (
             <button
               onClick={onFlipCamera}
-              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-brand text-black flex items-center justify-center shadow-md ring-1 ring-black"
+              className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-brand text-black flex items-center justify-center shadow-md ring-1 ring-black"
               title="Flip camera"
               aria-label="Flip camera"
             >
@@ -743,7 +767,7 @@ export function RoomControlBar({
               </div>
               <button
                 onClick={() => setShowMobileMore(false)}
-                className="min-w-10 min-h-10 grid place-items-center rounded-xl text-gray-400 hover:text-white hover:bg-[#1a1a1a]"
+                className="min-w-10 min-h-10 grid place-items-center rounded-xl text-gray-300 hover:text-white hover:bg-[#1a1a1a]"
                 aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
@@ -754,7 +778,7 @@ export function RoomControlBar({
             <div className="p-4 space-y-4 overflow-y-auto min-h-0 text-xs">
               {/* Audio & Noise Reduction Section */}
               <div className="space-y-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">
                   Audio & Noise Filtering
                 </p>
 
@@ -771,7 +795,7 @@ export function RoomControlBar({
                           Cloud
                         </span>
                       </div>
-                      <p className="text-[11px] text-gray-400 truncate">
+                      <p className="text-[11px] text-gray-300 truncate">
                         {krispState === "on"
                           ? "Eliminating background chatter"
                           : krispState === "loading"
@@ -787,7 +811,7 @@ export function RoomControlBar({
                     disabled={krispState === "loading" || krispState === "unsupported"}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] flex items-center justify-center ${
                       krispState === "unsupported"
-                        ? "bg-zinc-800 text-zinc-500 cursor-not-allowed"
+                        ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
                         : krispState === "loading"
                         ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                         : krispState === "on"
@@ -803,11 +827,11 @@ export function RoomControlBar({
                 <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#1a1a1a] text-gray-300 flex items-center justify-center flex-shrink-0 border border-[#333]">
-                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-500" />}
+                      {isNoiseEnabled ? <Ear className="w-4 h-4 text-brand" /> : <EarOff className="w-4 h-4 text-gray-300" />}
                     </div>
                     <div className="min-w-0">
                       <p className="font-semibold text-white text-xs">Browser Noise Suppression</p>
-                      <p className="text-[11px] text-gray-400 truncate">Standard WebRTC echo cancellation</p>
+                      <p className="text-[11px] text-gray-300 truncate">Standard WebRTC echo cancellation</p>
                     </div>
                   </div>
                   <button
@@ -815,7 +839,7 @@ export function RoomControlBar({
                     disabled={!isBrowserProcessingSupported}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] ${
                       !isBrowserProcessingSupported
-                        ? "bg-zinc-800 text-zinc-500 cursor-not-allowed"
+                        ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
                         : isNoiseEnabled
                         ? "bg-brand text-black font-extrabold"
                         : "bg-[#1a1a1a] text-gray-300 border border-[#333]"
@@ -828,7 +852,7 @@ export function RoomControlBar({
 
               {/* Screen Share Section */}
               <div className="space-y-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">
                   Sharing & Media
                 </p>
                 <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
@@ -838,7 +862,7 @@ export function RoomControlBar({
                     </div>
                     <div className="min-w-0">
                       <p className="font-semibold text-white text-xs">Screen Sharing</p>
-                      <p className="text-[11px] text-gray-400 truncate">
+                      <p className="text-[11px] text-gray-300 truncate">
                         {isScreenSharing ? "Currently sharing" : "Share screen or browser tab"}
                       </p>
                     </div>
@@ -862,7 +886,7 @@ export function RoomControlBar({
 
               {/* Utilities & Controls */}
               <div className="space-y-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">
                   Quick Actions
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -871,10 +895,10 @@ export function RoomControlBar({
                     onClick={handleToggleSound}
                     className="p-3 rounded-2xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
                   >
-                    {soundOn ? <Volume2 className="w-4 h-4 text-brand" /> : <VolumeX className="w-4 h-4 text-gray-500" />}
+                    {soundOn ? <Volume2 className="w-4 h-4 text-brand" /> : <VolumeX className="w-4 h-4 text-gray-300" />}
                     <div>
                       <p className="text-xs font-semibold text-white">Sounds</p>
-                      <p className="text-[10px] text-gray-400">{soundOn ? "Enabled" : "Muted"}</p>
+                      <p className="text-[10px] text-gray-300">{soundOn ? "Enabled" : "Muted"}</p>
                     </div>
                   </button>
 
@@ -886,10 +910,10 @@ export function RoomControlBar({
                     }}
                     className="p-3 rounded-2xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
                   >
-                    {isFullscreen ? <Minimize2 className="w-4 h-4 text-brand" /> : <Maximize2 className="w-4 h-4 text-gray-400" />}
+                    {isFullscreen ? <Minimize2 className="w-4 h-4 text-brand" /> : <Maximize2 className="w-4 h-4 text-gray-300" />}
                     <div>
                       <p className="text-xs font-semibold text-white">Fullscreen</p>
-                      <p className="text-[10px] text-gray-400">{isFullscreen ? "Active" : "Standard"}</p>
+                      <p className="text-[10px] text-gray-300">{isFullscreen ? "Active" : "Standard"}</p>
                     </div>
                   </button>
 
@@ -904,7 +928,7 @@ export function RoomControlBar({
                     <Share2 className="w-4 h-4 text-brand" />
                     <div>
                       <p className="text-xs font-semibold text-white">Invite</p>
-                      <p className="text-[10px] text-gray-400">Share room link</p>
+                      <p className="text-[10px] text-gray-300">Share room link</p>
                     </div>
                   </button>
 

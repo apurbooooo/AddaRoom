@@ -18,6 +18,19 @@ export function generateRoomCode(): string {
   return `${getRand(5)}-${getRand(5)}`;
 }
 
+/** Canonical room-code shape: 5-5 chars from the unambiguous charset above. */
+export const ROOM_CODE_PATTERN = /^[23456789abcdefghjkmnpqrstuvwxyz]{5}-[23456789abcdefghjkmnpqrstuvwxyz]{5}$/;
+
+/** Normalize user-supplied code (trim + lowercase); null if malformed. */
+export function normalizeRoomCode(input: string): string | null {
+  const normalized = input.trim().toLowerCase();
+  return ROOM_CODE_PATTERN.test(normalized) ? normalized : null;
+}
+
+export function isValidRoomCode(input: string): boolean {
+  return normalizeRoomCode(input) !== null;
+}
+
 export function generateSecureId(prefix = ""): string {
   const rand = crypto.randomBytes(16).toString("hex");
   return prefix ? `${prefix}_${rand}` : rand;

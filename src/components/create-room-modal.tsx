@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Sparkles, X, Loader2 } from "lucide-react";
 import { RoomCapacity } from "@/types";
@@ -8,7 +8,8 @@ import { saveRoomSession } from "@/lib/session-storage";
 import { PreJoinPreview } from "@/components/pre-join-preview";
 import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
-import { DEFAULT_AVATAR_ID, getSavedAvatarId } from "@/lib/avatar-catalog";
+import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 interface CreateRoomModalProps {
   isOpen: boolean;
@@ -17,28 +18,37 @@ interface CreateRoomModalProps {
 
 export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
   const router = useRouter();
-  const [title, setTitle] = useState("Friday Night Adda");
-  const [hostName, setHostName] = useState("");
+  const [title, setTitle] = useState(() => `${new Date().toLocaleDateString(undefined, { weekday: "long" })} Adda`);
+  const [hostName, setHostName] = useState(() => getSavedDisplayName());
   const [capacity, setCapacity] = useState<RoomCapacity>(6);
   const [avatar, setAvatar] = useState<string>(() => getSavedAvatarId() || DEFAULT_AVATAR_ID);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const submittingRef = useRef(false);
+  const modal = useModalDialog(isOpen && !showPreview, onClose);
 
   if (!isOpen) return null;
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !hostName.trim()) {
-      setError("Please provide a room title and your display name.");
+    if (!title.trim()) {
+      setError("Please give your room a title.");
       return;
     }
+    if (!hostName.trim()) {
+      setError("Please enter your display name.");
+      return;
+    }
+    saveDisplayName(hostName);
 
     setError(null);
     setShowPreview(true);
   };
 
   const completeCreate = async (cameraEnabled: boolean, micEnabled: boolean) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setShowPreview(false);
     setLoading(true);
     try {
@@ -53,30 +63,33 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || data.error || "Failed to create room");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.session || !data?.room?.roomCode) {
+        throw new Error(data?.message || data?.error || `Failed to create room (HTTP ${res.status}). Please try again.`);
       }
+      saveDisplayName(hostName);
 
       // Persist session
       saveRoomSession(data.session);
       sessionStorage.setItem(`addaroom:join-media:${data.room.roomCode}`, JSON.stringify({ cameraEnabled, micEnabled }));
 
       // Navigate to the created room
-      router.push(`/room/${data.room.roomCode}`);
+      router.push(`/room/${encodeURIComponent(data.room.roomCode)}`);
     } catch (err: any) {
-      setError(err.message || "Failed to create room. Please try again.");
+      setError(err?.message || "Failed to create room. Please try again.");
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150" {...modal.backdropProps}>
       {showPreview && <PreJoinPreview displayName={hostName.trim()} roomTitle={title.trim()} onJoin={completeCreate} onCancel={() => setShowPreview(false)} />}
-      <div className="relative w-full max-w-md rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white">
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Create a room" className="relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white">
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 text-gray-400 hover:text-white rounded-lg hover:bg-[#1a1a1a] transition-colors"
+          aria-label="Close create room dialog"
+          className="absolute top-4 right-4 min-w-11 min-h-11 grid place-items-center text-gray-300 hover:text-white rounded-lg hover:bg-[#1a1a1a] transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -87,12 +100,12 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
           </div>
           <div>
             <h3 className="text-lg font-bold text-white">Create an Adda</h3>
-            <p className="text-xs text-gray-400">Instant private room for your circle</p>
+            <p className="text-xs text-gray-300">Instant room for your circle — anyone with the code or link can join; lock it or add a password from Host Controls.</p>
           </div>
         </div>
 
         {error && (
-          <div className="my-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
+          <div role="alert" className="my-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs">
             {error}
           </div>
         )}
@@ -100,34 +113,39 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
         <form onSubmit={handleCreate} className="space-y-4 mt-4">
           {/* Room Title */}
           <div>
-            <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+            <label htmlFor="create-room-title" className="block text-xs font-semibold text-gray-300 mb-1.5">
               Room Title
             </label>
             <input
+              id="create-room-title"
+              data-autofocus
+              autoComplete="off"
               type="text"
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Movie Watch Party, Studio Hangout..."
               maxLength={60}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
             />
           </div>
 
           {/* Host Name & Avatar */}
           <div>
-            <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+            <label htmlFor="create-room-name" className="block text-xs font-semibold text-gray-300 mb-1.5">
               Your Display Name
             </label>
             <div className="flex items-center gap-2.5">
               <input
+                id="create-room-name"
+                autoComplete="nickname"
                 type="text"
                 required
                 value={hostName}
                 onChange={(e) => setHostName(e.target.value)}
                 placeholder="What should friends call you?"
                 maxLength={30}
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
               <div className="flex-shrink-0" title="Selected avatar preview">
                 <AvatarPortrait avatarId={avatar} size={44} className="border border-[#2a2a2a]" />
@@ -144,7 +162,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
               <label className="block text-xs font-semibold text-gray-300">
                 Max Capacity (including you)
               </label>
-              <span className="text-[11px] text-gray-500 flex items-center gap-1">
+              <span className="text-[11px] text-gray-300 flex items-center gap-1">
                 <Users className="w-3 h-3" /> Intimate friend group
               </span>
             </div>
@@ -153,6 +171,8 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
                 <button
                   key={cap}
                   type="button"
+                  aria-pressed={capacity === cap}
+                  aria-label={`Capacity ${cap} people`}
                   onClick={() => setCapacity(cap)}
                   className={`py-2.5 rounded-xl border text-center transition-all ${
                     capacity === cap

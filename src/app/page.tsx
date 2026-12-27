@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { CreateRoomModal } from "@/components/create-room-modal";
 import { AnimatedBackground } from "@/components/ui/animated-background";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import {
   ArrowUpRight,
   Check,
@@ -31,31 +32,15 @@ const participants = [
 
 const features = [
   { icon: MonitorUp, title: "Share the moment", copy: "A calm, high-quality stage for watch parties, demos, and the tabs that matter." },
-  { icon: MessageCircle, title: "Talk without leaving", copy: "Private chat and floating reactions keep the room alive while the main stage stays clear." },
-  { icon: ShieldCheck, title: "Small by design", copy: "Invite-only rooms for 2–6 people. No feeds, no public directories, no account friction." },
+  { icon: MessageCircle, title: "Talk without leaving", copy: "In-room chat and floating reactions keep the room alive while the main stage stays clear." },
+  { icon: ShieldCheck, title: "Small by design", copy: "Rooms for 2–6 people, joined by code or link — anyone with the code can join, and the host can lock the room or add a password. No feeds, no public directories, no account friction." },
 ];
 
 function Reveal({ children, className = "", delay = 0 }: { children: React.ReactNode; className?: string; delay?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    }, { threshold: 0.14, rootMargin: "0px 0px -8% 0px" });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  return <div ref={ref} className={`reveal ${visible ? "reveal--visible" : ""} ${className}`} style={{ "--reveal-delay": `${delay}ms` } as React.CSSProperties}>{children}</div>;
+  // Content is visible immediately; the CSS reveal animation is a short
+  // enhancement and never gates visibility on IntersectionObserver, so the
+  // hero cannot stall near-invisible on load or when returning home.
+  return <div className={`reveal reveal--visible ${className}`} style={{ "--reveal-delay": `${delay}ms` } as React.CSSProperties}>{children}</div>;
 }
 
 export default function LandingPage() {
@@ -63,6 +48,8 @@ export default function LandingPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [joinCode, setJoinCode] = useState("");
   const [isJoinCodeOpen, setIsJoinCodeOpen] = useState(false);
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
+  const codeModal = useModalDialog(isJoinCodeOpen, () => setIsJoinCodeOpen(false));
   const demoRef = useRef<HTMLDivElement>(null);
 
   const handleDemoPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -76,8 +63,13 @@ export default function LandingPage() {
 
   const handleJoinByCode = (event: React.FormEvent) => {
     event.preventDefault();
-    const clean = joinCode.trim();
-    if (clean) router.push(`/join/${clean}`);
+    const clean = joinCode.trim().toLowerCase().replace(/[\s–—]+/g, "-");
+    if (!/^[a-z0-9]{5}-[a-z0-9]{5}$/.test(clean)) {
+      setJoinCodeError("Room codes look like abcde-fghij — five characters, a hyphen, then five more.");
+      return;
+    }
+    setJoinCodeError(null);
+    router.push(`/join/${encodeURIComponent(clean)}`);
   };
 
   return (
@@ -100,9 +92,9 @@ export default function LandingPage() {
       <main>
         <section className="hero-section">
           <Reveal className="hero-copy">
-            <div className="eyebrow"><span className="eyebrow__dot" /> Private rooms for your people</div>
+            <div className="eyebrow"><span className="eyebrow__dot" /> Small rooms for your people</div>
             <h1>Make space for the <span>good kind</span> of noise.</h1>
-            <p className="hero-lede">A private, beautifully simple room to watch, talk, share, and stay close with the people you already know.</p>
+            <p className="hero-lede">A beautifully simple room to watch, talk, share, and stay close with the people you already know. Share the code or link with your circle — no account needed.</p>
             <div className="hero-actions">
               <button className="button button--primary button--large" onClick={() => setIsCreateOpen(true)}>
                 Create a room <ArrowUpRight className="h-4 w-4" />
@@ -125,7 +117,7 @@ export default function LandingPage() {
             <div className="demo-window">
               <div className="demo-window__topbar">
                 <div className="demo-window__dots"><i /><i /><i /></div>
-                <div className="demo-window__crumb"><span className="signal-pulse" /> Friday Chill Adda <span className="demo-window__code">7X9–2K4P</span></div>
+                <div className="demo-window__crumb"><span className="signal-pulse" /> Our Adda <span className="demo-window__code">abcde-fghij</span></div>
                 <div className="demo-window__live"><Wifi className="h-3 w-3" /> LIVE</div>
               </div>
               <div className="demo-window__body">
@@ -155,7 +147,7 @@ export default function LandingPage() {
           </Reveal>
         </section>
 
-        <Reveal><section className="signal-strip"><div><span className="signal-strip__mark">01</span><span>Built for the in-between moments</span></div><div className="signal-strip__line" /><div><span>Always private</span><LockKeyhole className="h-3.5 w-3.5 text-brand" /></div></section></Reveal>
+        <Reveal><section className="signal-strip"><div><span className="signal-strip__mark">01</span><span>Built for the in-between moments</span></div><div className="signal-strip__line" /><div><span>No public directory</span><LockKeyhole className="h-3.5 w-3.5 text-brand" /></div></section></Reveal>
 
         <Reveal><section className="feature-section">
           <div className="section-intro"><div className="eyebrow">The room is yours</div><h2>Less platform.<br /><span>More presence.</span></h2><p>AddaRoom keeps the useful parts of being together and leaves the noise at the door.</p></div>
@@ -168,7 +160,7 @@ export default function LandingPage() {
       <footer className="site-footer"><BrandLogo size="sm" /><span>Open-source under MIT. Made for small circles.</span><span className="hidden sm:inline">Powered by LiveKit &amp; Next.js</span></footer>
 
       <CreateRoomModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
-      {isJoinCodeOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.currentTarget === event.target) setIsJoinCodeOpen(false); }}><div className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a private room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" autoFocus value={joinCode} onChange={(event) => setJoinCode(event.target.value)} placeholder="7X9–2K4P" /><button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form></div></div>}
+      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="abcde-fghij" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form></div></div>}
     </AnimatedBackground>
   );
 }

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Lock, Unlock, ShieldAlert, UserMinus, Crown, Edit3, X, Check, Activity, Clock, KeyRound, KeySquare, Loader2, Mic, MicOff, Monitor, MonitorOff } from "lucide-react";
 import { PublicParticipant } from "@/types";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 interface HostControlsDialogProps {
   isOpen: boolean;
@@ -24,6 +25,8 @@ interface HostControlsDialogProps {
   onTransferHost: (targetParticipantId: string) => Promise<void>;
   onEndRoom: () => Promise<void>;
   onSetPassword: (password: string | null) => Promise<void>;
+  /** Optional toast callback; inline status is shown regardless. */
+  onNotify?: (message: string) => void;
 }
 
 export function HostControlsDialog({
@@ -45,14 +48,37 @@ export function HostControlsDialog({
   onTransferHost,
   onEndRoom,
   onSetPassword,
+  onNotify,
 }: HostControlsDialogProps) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [newTitle, setNewTitle] = useState(roomTitle);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [newPassword, setNewPassword] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
+  const [confirmTransferId, setConfirmTransferId] = useState<string | null>(null);
+  const modal = useModalDialog(isOpen, onClose);
+
+  // Resync the title field whenever the dialog opens or the title changes
+  // underneath it, so a stale value (e.g. the room code) is never saved.
+  useEffect(() => {
+    if (isOpen) {
+      setNewTitle(roomTitle);
+      setEditingTitle(false);
+      setShowEndConfirm(false);
+      setConfirmKickId(null);
+      setConfirmTransferId(null);
+      setStatus(null);
+    }
+  }, [isOpen, roomTitle]);
 
   if (!isOpen) return null;
+
+  const notify = (message: string) => {
+    setStatus(message);
+    onNotify?.(message);
+  };
 
   const handleSaveTitle = async () => {
     if (!newTitle.trim() || newTitle === roomTitle) {
@@ -63,6 +89,7 @@ export function HostControlsDialog({
     try {
       await onUpdateTitle(newTitle.trim());
       setEditingTitle(false);
+      notify("Room title updated.");
     } finally {
       setLoadingAction(null);
     }
@@ -72,6 +99,7 @@ export function HostControlsDialog({
     setLoadingAction("lock");
     try {
       await onUpdateLock(!isLocked);
+      notify(isLocked ? "Room unlocked — anyone with the code/link can join." : "Room locked to new entries.");
     } finally {
       setLoadingAction(null);
     }
@@ -81,6 +109,8 @@ export function HostControlsDialog({
     setLoadingAction(`kick_${id}`);
     try {
       await onKickParticipant(id);
+      setConfirmKickId(null);
+      notify("Participant removed from the room.");
     } finally {
       setLoadingAction(null);
     }
@@ -88,21 +118,22 @@ export function HostControlsDialog({
 
   const handleMute = async (id: string, muted: boolean) => {
     setLoadingAction(`mute_${id}`);
-    try { await onMuteParticipant(id, muted); }
+    try { await onMuteParticipant(id, muted); notify(muted ? "Participant muted." : "Participant can use their microphone again."); }
     finally { setLoadingAction(null); }
   };
 
   const handleScreenShare = async (id: string, allowed: boolean) => {
     setLoadingAction(`share_${id}`);
-    try { await onSetScreenSharePermission(id, allowed); }
+    try { await onSetScreenSharePermission(id, allowed); notify(allowed ? "Screen sharing allowed for participant." : "Screen sharing disabled for participant."); }
     finally { setLoadingAction(null); }
   };
 
   const handleTransfer = async (id: string) => {
-    if (!confirm("Are you sure you want to transfer host privileges to this participant?")) return;
     setLoadingAction(`transfer_${id}`);
     try {
       await onTransferHost(id);
+      setConfirmTransferId(null);
+      notify("Host privileges transferred.");
       onClose();
     } finally {
       setLoadingAction(null);
@@ -124,6 +155,7 @@ export function HostControlsDialog({
     try {
       await onSetPassword(newPassword.trim());
       setNewPassword("");
+      notify("Room password set.");
     } finally {
       setLoadingAction(null);
     }
@@ -133,6 +165,7 @@ export function HostControlsDialog({
     setLoadingAction("removePassword");
     try {
       await onSetPassword(null);
+      notify("Room password removed.");
     } finally {
       setLoadingAction(null);
     }
@@ -141,8 +174,8 @@ export function HostControlsDialog({
   const otherParticipants = participants.filter((p) => p.id !== currentParticipantId);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 max-sm:items-end max-sm:p-0">
-      <div className="relative w-full max-w-lg rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 max-sm:items-end max-sm:p-0" {...modal.backdropProps}>
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Host controls" className="relative w-full max-w-lg rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
         <button
           onClick={onClose}
                   className="absolute top-3 right-3 min-w-11 min-h-11 grid place-items-center text-gray-400 hover:text-white rounded-lg hover:bg-[#1a1a1a] transition-colors"
@@ -157,18 +190,21 @@ export function HostControlsDialog({
           </div>
           <div>
             <h3 className="text-lg font-bold text-white">Host Controls</h3>
-            <p className="text-xs text-gray-400">Manage room permissions and participants</p>
+            <p className="text-xs text-gray-300">Manage room permissions and participants · Room <span className="font-mono">{roomCode}</span></p>
           </div>
         </div>
 
         {actionError && <p className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200" role="alert">{actionError}</p>}
+        {status && <p className="mb-4 rounded-xl border border-brand/30 bg-brand/10 px-3 py-2 text-xs text-brand" role="status" aria-live="polite">{status}</p>}
 
         {/* Room Title Edit */}
         <div className="mb-5 p-3.5 rounded-xl bg-black border border-[#2a2a2a]">
-          <span className="block text-xs font-semibold text-gray-400 mb-1">Room Title</span>
+          <label htmlFor="host-room-title" className="block text-xs font-semibold text-gray-300 mb-1">Room Title</label>
           {editingTitle ? (
             <div className="flex items-center gap-2 mt-1">
               <input
+                id="host-room-title"
+                autoComplete="off"
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -176,6 +212,7 @@ export function HostControlsDialog({
                 className="flex-1 px-3 py-1.5 rounded-lg bg-[#111111] border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand"
               />
               <button
+                aria-label="Save room title"
                 onClick={handleSaveTitle}
                 disabled={loadingAction === "title"}
                 className="p-2 rounded-lg bg-brand hover:bg-cyan-300 text-black"
@@ -228,15 +265,17 @@ export function HostControlsDialog({
         <div className="mb-5 p-3.5 rounded-xl bg-black border border-[#2a2a2a]">
           <div className="flex items-center gap-1.5 mb-3">
             <KeyRound className="w-3.5 h-3.5 text-brand" />
-            <span className="text-xs font-semibold text-gray-300">Room Password</span>
+            <label htmlFor="host-room-password" className="text-xs font-semibold text-gray-300">Room Password</label>
           </div>
           <div className="flex items-center gap-2 mb-2">
             <input
+              id="host-room-password"
+              autoComplete="new-password"
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Enter new password..."
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
             />
             <button
               onClick={handleSetPassword}
@@ -270,7 +309,7 @@ export function HostControlsDialog({
             {hasPassword ? (
               <span className="text-brand font-semibold">Password protected</span>
             ) : (
-              <span className="text-gray-500">No password</span>
+              <span className="text-gray-300">No password — anyone with the code/link can join</span>
             )}
           </p>
         </div>
@@ -314,7 +353,7 @@ export function HostControlsDialog({
             </div>
           </div>
 
-          <p className="text-[11px] text-gray-500 leading-tight">
+          <p className="text-[11px] text-gray-300 leading-tight">
             LiveKit Cloud Build free tier provides 100 participant-hours &amp; 50GB egress/month. No billing is enabled.
           </p>
         </div>
@@ -322,11 +361,11 @@ export function HostControlsDialog({
         {/* Participant Moderation */}
         <div className="mb-6">
           <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
-            Active Members ({otherParticipants.length})
+            Other participants ({otherParticipants.length} of {participants.length} in room)
           </h4>
 
           {otherParticipants.length === 0 ? (
-            <p className="text-xs text-gray-500 italic p-3 bg-black/40 rounded-xl border border-[#2a2a2a]">
+            <p className="text-xs text-gray-300 italic p-3 bg-black/40 rounded-xl border border-[#2a2a2a]">
               No other participants in the room yet. Share the invite link!
             </p>
           ) : (
@@ -338,7 +377,7 @@ export function HostControlsDialog({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <AvatarPortrait avatarId={p.avatar || p.id} size={28} />
-                    <span className="font-semibold text-gray-200 truncate">{p.displayName}</span>
+                    <span className="min-w-0 font-semibold text-gray-200 truncate" title={p.displayName}>{p.displayName}</span>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -363,7 +402,8 @@ export function HostControlsDialog({
                       <span className="hidden sm:inline">{p.canScreenShare ? "Share on" : "Share off"}</span>
                     </button>
                     <button
-                      onClick={() => handleTransfer(p.id)}
+                      onClick={() => setConfirmTransferId(confirmTransferId === p.id ? null : p.id)}
+                      aria-expanded={confirmTransferId === p.id}
                       disabled={loadingAction === `transfer_${p.id}`}
                       className="px-3 rounded-xl bg-[#171717] border border-[#303030] hover:border-brand/50 text-gray-200 text-[11px] font-medium flex items-center gap-1 transition-colors min-h-[44px]"
                       title="Make Host"
@@ -371,7 +411,8 @@ export function HostControlsDialog({
                       <Crown className="w-3 h-3" /> Make Host
                     </button>
                     <button
-                      onClick={() => handleKick(p.id)}
+                      onClick={() => setConfirmKickId(confirmKickId === p.id ? null : p.id)}
+                      aria-expanded={confirmKickId === p.id}
                       disabled={loadingAction === `kick_${p.id}`}
                       className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
                       title="Remove participant"
@@ -380,6 +421,20 @@ export function HostControlsDialog({
                       <UserMinus className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  {confirmTransferId === p.id && (
+                    <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2" role="alert">
+                      <span className="text-[11px] text-violet-100">Transfer host privileges to {p.displayName}? You will become a regular participant.</span>
+                      <button onClick={() => handleTransfer(p.id)} disabled={loadingAction === `transfer_${p.id}`} className="min-h-11 rounded-lg bg-violet-600 px-3 text-[11px] font-bold text-white disabled:opacity-50">Confirm transfer</button>
+                      <button onClick={() => setConfirmTransferId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
+                    </div>
+                  )}
+                  {confirmKickId === p.id && (
+                    <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2" role="alert">
+                      <span className="text-[11px] text-rose-100">Remove {p.displayName} from the room?</span>
+                      <button onClick={() => handleKick(p.id)} disabled={loadingAction === `kick_${p.id}`} className="min-h-11 rounded-lg bg-rose-600 px-3 text-[11px] font-bold text-white disabled:opacity-50">Confirm remove</button>
+                      <button onClick={() => setConfirmKickId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

@@ -1,10 +1,16 @@
-import { NextResponse } from "next/server";
-import { roomStore, RoomFullError, RoomLockedError, RoomEndedError } from "@/server/db";
+import {
+  roomStore, RoomFullError, RoomLockedError, RoomEndedError,
+  RoomPasswordError, DuplicateDisplayNameError,
+} from "@/server/db";
 import { joinRoomWithPasswordSchema } from "@/lib/validations";
 import { generateSessionSecret } from "@/lib/crypto";
 import { assertLiveKitConfigured, createLiveKitToken } from "@/server/livekit";
-import { checkEndpointRateLimit } from "@/server/rate-limit";
+import { checkRoomJoinAttemptLimit } from "@/server/rate-limit";
 import { getClientLiveKitUrl } from "@/lib/livekit-url";
+import {
+  json, apiError, roomNotFound, parseRoomCodeParam, parseJsonBody,
+  rateLimitGuard, validationError, internalError,
+} from "@/server/api-helpers";
 
 export async function POST(
   req: Request,
@@ -12,119 +18,99 @@ export async function POST(
 ) {
   try {
     assertLiveKitConfigured();
-    if (!(await checkEndpointRateLimit(req, "join-room"))) {
-      return NextResponse.json({ error: "RATE_LIMITED", message: "Too many join requests. Try again later." }, {
-        status: 429,
-        headers: { "Retry-After": "900" },
-      });
-    }
-    const { code } = await params;
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
+    const limited = await rateLimitGuard(req, "join-room", "Too many join requests. Try again later.");
+    if (limited) return limited;
 
-    const parsed = joinRoomWithPasswordSchema.safeParse(body);
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = joinRoomWithPasswordSchema.safeParse(parsedBody.body);
     if (!parsed.success) {
-      return NextResponse.json(
-        {
-          error: "VALIDATION_ERROR",
-          message: parsed.error.issues[0]?.message || "Please check your details and try again.",
-          details: parsed.error.flatten(),
-        },
-        { status: 400 }
+      return validationError(
+        parsed.error.issues[0]?.message || "Please check your details and try again.",
+        parsed.error.flatten(),
       );
     }
 
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
+    const { code } = await params;
+    const normalized = parseRoomCodeParam(code);
+    if (!normalized) return roomNotFound();
+    const room = await roomStore.getRoomByCode(normalized);
+    if (!room) return roomNotFound();
 
-    // Password check — if room has a password, verify before allowing join
-    const passwordOk = await roomStore.verifyRoomPassword(room.id, parsed.data.password);
-    if (!passwordOk) {
-      const hasHash = !!room.roomPasswordHash;
-      return NextResponse.json(
-        {
-          error: hasHash ? "WRONG_PASSWORD" : "PASSWORD_REQUIRED",
-          message: hasHash ? "Incorrect room password." : "This room requires a password to join.",
-        },
-        { status: 403 }
+    // Per-room attempt cap (all IPs) before any bcrypt work.
+    if (!(await checkRoomJoinAttemptLimit(room.roomCode))) {
+      return json(
+        { error: "RATE_LIMITED", code: "RATE_LIMITED", message: "Too many join attempts for this room. Try again later." },
+        429,
+        { "Retry-After": "900" },
       );
     }
 
-    const { displayName, avatar } = parsed.data;
+    const { displayName, avatar, password } = parsed.data;
     const sessionSecret = generateSessionSecret();
 
     try {
-      const { participant } = await roomStore.joinRoom(room.id, {
+      // Password is verified inside the store's join transaction/lock,
+      // after locked/full/duplicate-name checks.
+      const { room: joinedRoom, participant } = await roomStore.joinRoom(room.id, {
         displayName,
         avatar,
         sessionSecret,
+        password,
       });
 
       const livekitToken = await createLiveKitToken({
-        roomCode: room.roomCode,
+        roomCode: joinedRoom.roomCode,
         participantId: participant.id,
         participantName: participant.displayName,
         isHost: participant.role === "host",
         avatar: participant.avatar,
-        canPublish: !participant.isMutedByHost,
         canScreenShare: participant.canScreenShare,
         isMutedByHost: participant.isMutedByHost,
+        allowScreenShare: joinedRoom.settings.allowScreenShare,
+        allowChat: joinedRoom.settings.allowChat,
       });
 
-      const livekitUrl = getClientLiveKitUrl();
-
-      return NextResponse.json({
+      return json({
         room: {
-          id: room.id,
-          roomCode: room.roomCode,
-          title: room.title,
-          capacity: room.capacity,
-          status: room.status,
+          id: joinedRoom.id,
+          roomCode: joinedRoom.roomCode,
+          title: joinedRoom.title,
+          capacity: joinedRoom.capacity,
+          status: joinedRoom.status,
+          hasPassword: !!joinedRoom.roomPasswordHash,
         },
         session: {
-          roomId: room.id,
-          roomCode: room.roomCode,
+          roomId: joinedRoom.id,
+          roomCode: joinedRoom.roomCode,
           participantId: participant.id,
-          sessionSecret: sessionSecret,
+          sessionSecret,
           displayName: participant.displayName,
           avatar: participant.avatar,
           role: participant.role,
         },
         livekitToken,
-        livekitUrl,
+        livekitUrl: getClientLiveKitUrl(),
       });
-    } catch (joinErr: any) {
+    } catch (joinErr) {
+      if (joinErr instanceof RoomPasswordError) {
+        return apiError(joinErr.code, joinErr.message, 403);
+      }
+      if (joinErr instanceof DuplicateDisplayNameError) {
+        return apiError("DUPLICATE_DISPLAY_NAME", joinErr.message, 409);
+      }
       if (joinErr instanceof RoomFullError) {
-        return NextResponse.json(
-          { error: "ROOM_FULL", message: joinErr.message },
-          { status: 409 }
-        );
+        return apiError("ROOM_FULL", "Room is at maximum capacity", 409);
       }
       if (joinErr instanceof RoomLockedError) {
-        return NextResponse.json(
-          { error: "ROOM_LOCKED", message: "This room is currently locked by the host." },
-          { status: 403 }
-        );
+        return apiError("ROOM_LOCKED", "This room is currently locked by the host.", 403);
       }
       if (joinErr instanceof RoomEndedError) {
-        return NextResponse.json(
-          { error: "ROOM_ENDED", message: "This room has already ended." },
-          { status: 410 }
-        );
+        return apiError("ROOM_ENDED", "This room has already ended.", 410);
       }
       throw joinErr;
     }
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/join] Error joining room:", error?.message || error, error?.stack);
-    return NextResponse.json(
-      { error: "Failed to join room" },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalError("/api/rooms/[code]/join", error, "Failed to join room");
   }
 }

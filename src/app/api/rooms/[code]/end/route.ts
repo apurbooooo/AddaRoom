@@ -1,47 +1,60 @@
-import { NextResponse } from "next/server";
-import { roomStore } from "@/server/db";
+import { roomStore, RoomEndedError } from "@/server/db";
 import { sessionAuthSchema } from "@/lib/validations";
 import { closeLiveKitRoom } from "@/server/livekit";
+import {
+  json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
+  authenticateParticipant, validationError, internalError,
+} from "@/server/api-helpers";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    const limited = await rateLimitGuard(req, "room-mutate");
+    if (limited) return limited;
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = sessionAuthSchema.safeParse(parsedBody.body);
+    if (!parsed.success) return validationError("Invalid credentials");
+
     const { code } = await params;
-    let body: unknown;
+    const resolved = await resolveRoom(code);
+    if ("response" in resolved) return resolved.response;
+    const { room } = resolved;
+
+    const auth = await authenticateParticipant(room, parsed.data.participantId, parsed.data.sessionSecret, {
+      hostOnly: true,
+      hostMessage: "Only the room host can end the room",
+    });
+    if ("response" in auth) return auth.response;
+
+    // Close the LiveKit room FIRST and surface failure: previously the
+    // error was swallowed, the DB said "ended", and a still-valid token
+    // could recreate/join the LiveKit room. On failure the room stays
+    // active so the host can retry.
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-
-    const parsed = sessionAuthSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid credentials" }, { status: 400 });
-    }
-
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-
-    const { participantId, sessionSecret } = parsed.data;
-    const participant = await roomStore.verifyParticipantSession(room.id, participantId, sessionSecret);
-    if (!participant || participant.role !== "host") {
-      return NextResponse.json(
-        { error: "Forbidden: Only the room host can end the room" },
-        { status: 403 }
+      await closeLiveKitRoom(room.roomCode);
+    } catch (err) {
+      console.error("[API /end] closeLiveKitRoom failed:", err instanceof Error ? err.message : err);
+      return apiError(
+        "LIVEKIT_CLOSE_FAILED",
+        "Could not close the media room. The room is still active — please try again.",
+        502,
       );
     }
 
-    await roomStore.endRoom(room.id);
-    await closeLiveKitRoom(room.roomCode);
+    try {
+      await roomStore.endRoom(room.id);
+    } catch (err) {
+      if (err instanceof RoomEndedError) {
+        return apiError("ROOM_ENDED", "This room has already ended.", 410);
+      }
+      throw err;
+    }
 
-    return NextResponse.json({ success: true, message: "Room ended" });
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/end] Error ending room:", error?.message || error, error?.stack);
-    return NextResponse.json({ error: "Failed to end room" }, { status: 500 });
+    return json({ success: true, message: "Room ended" });
+  } catch (error) {
+    return internalError("/api/rooms/[code]/end", error, "Failed to end room");
   }
 }
-

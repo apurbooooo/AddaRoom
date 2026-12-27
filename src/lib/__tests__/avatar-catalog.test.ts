@@ -1,13 +1,10 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   AVATAR_CATALOG,
   DEFAULT_AVATAR_ID,
   getAvatarById,
   getAvatarVariant,
   resolveAvatarId,
-  getSavedAvatarId,
-  saveAvatarId,
-  AVATAR_PREF_KEY,
 } from "@/lib/avatar-catalog";
 import fs from "fs";
 import path from "path";
@@ -49,6 +46,18 @@ describe("Avatar Catalog and System", () => {
     expect(content).toContain("<svg");
     expect(content).toContain("</svg>");
     expect(content).not.toContain("<script");
+  });
+
+  it("keeps labels honest about the artwork they point at", () => {
+    const spaceCat = getAvatarById("astro-cat-midnight");
+    expect(spaceCat.src).toBe("/avatars/astro-cat-midnight.svg");
+    expect(spaceCat.label).toBe("Space Cat");
+    expect(spaceCat.alt.toLowerCase()).toContain("orange cat");
+    for (const avatar of AVATAR_CATALOG) {
+      expect(avatar.src).toBe(`/avatars/${avatar.id}.svg`);
+      expect(avatar.label.trim().length).toBeGreaterThan(0);
+      expect(avatar.alt.trim().length).toBeGreaterThan(10);
+    }
   });
 
   it("resolves avatar by valid ID", () => {

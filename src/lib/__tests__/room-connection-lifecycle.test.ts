@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createRoomConnectionAttempt,
+  describeDisconnectReason,
+  isDuplicateIdentityReason,
   RoomConnectionClient,
 } from "../room-connection-lifecycle";
 
@@ -73,5 +75,35 @@ describe("room connection lifecycle", () => {
     await rejection;
     attempt.cleanup();
     vi.useRealTimers();
+  });
+  it("disconnects a late-succeeding connect after timeout (no ghost)", async () => {
+    vi.useFakeTimers();
+    const client = createClient();
+    let resolveConnect: () => void = () => {};
+    client.connect = vi.fn().mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveConnect = resolve;
+      }),
+    );
+    const attempt = createRoomConnectionAttempt(client, "url", "token", [], 100);
+    const connection = attempt.connect();
+    const rejection = expect(connection).rejects.toThrow("Connection timed out");
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
+    // The underlying connect finally succeeds — it must be torn down again.
+    resolveConnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.disconnect).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it("recognizes duplicate-identity disconnects with a friendly message", () => {
+    expect(isDuplicateIdentityReason(2)).toBe(true);
+    expect(isDuplicateIdentityReason("DUPLICATE_IDENTITY")).toBe(true);
+    expect(isDuplicateIdentityReason(4)).toBe(false);
+    expect(describeDisconnectReason(2)).toContain("another tab");
+    expect(describeDisconnectReason({ weird: true })).not.toContain("[object Object]");
+    expect(describeDisconnectReason(undefined)).toBe("Disconnected from the media server.");
   });
 });

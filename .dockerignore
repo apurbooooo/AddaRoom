@@ -1,0 +1,19 @@
+# Keep secrets, VCS data and local build artefacts out of the image.
+.git
+.github
+node_modules
+.next
+out
+build
+coverage
+.vercel
+.pnpm-store
+*.log
+*.tsbuildinfo
+.DS_Store
+
+# Environment files must never be baked into an image (compose/Vercel
+# inject env at runtime/build-arg time). The example file is harmless.
+.env
+.env.*
+!.env.example

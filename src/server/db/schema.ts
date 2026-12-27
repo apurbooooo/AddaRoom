@@ -7,7 +7,7 @@ export const rooms = pgTable("rooms", {
   capacity: integer("capacity").notNull().default(6),
   status: varchar("status", { length: 24 }).notNull().default("active"), // 'active' | 'locked' | 'ended'
   hostParticipantId: varchar("host_participant_id", { length: 64 }),
-  roomPasswordHash: varchar("room_password_hash", { length: 128 }), // nullable — set when host locks with password
+  roomPasswordHash: varchar("room_password_hash", { length: 128 }), // nullable — set when host sets a password
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   settings: jsonb("settings").$type<{
@@ -17,6 +17,7 @@ export const rooms = pgTable("rooms", {
 }, (table) => [
   index("rooms_code_idx").on(table.roomCode),
   index("rooms_status_idx").on(table.status),
+  index("rooms_expires_at_idx").on(table.expiresAt),
 ]);
 
 export const participants = pgTable("participants", {
@@ -34,8 +35,16 @@ export const participants = pgTable("participants", {
 }, (table) => [
   index("participants_room_id_idx").on(table.roomId),
   index("participants_left_at_idx").on(table.leftAt),
+  index("participants_room_active_idx").on(table.roomId, table.leftAt),
 ]);
 
+/**
+ * @deprecated Dead table: sessions are participant-row based
+ * (participants.session_secret_hash); nothing reads or writes room_sessions.
+ * Kept (not dropped) because dropping is destructive and existing
+ * deployments have the table; rows cascade away with their room/participant.
+ * Do not build new features on it.
+ */
 export const roomSessions = pgTable("room_sessions", {
   id: varchar("id", { length: 64 }).primaryKey(),
   roomId: varchar("room_id", { length: 64 }).notNull().references(() => rooms.id, { onDelete: "cascade" }),
@@ -55,7 +64,9 @@ export const rateLimitBuckets = pgTable("rate_limit_buckets", {
 
 export const mediaQueueItems = pgTable("media_queue_items", {
   id: varchar("id", { length: 64 }).primaryKey(),
-  roomCode: varchar("room_code", { length: 32 }).notNull(),
+  // FK to rooms(room_code): queue rows die with their room instead of
+  // orphaning forever (and a reused code cannot inherit an old queue).
+  roomCode: varchar("room_code", { length: 32 }).notNull().references(() => rooms.roomCode, { onDelete: "cascade" }),
   sourceType: varchar("source_type", { length: 16 }).notNull(),
   sourceUrl: varchar("source_url", { length: 2048 }).notNull(),
   title: varchar("title", { length: 200 }).notNull(),
@@ -66,8 +77,8 @@ export const mediaQueueItems = pgTable("media_queue_items", {
 }, (table) => [index("media_queue_room_position_idx").on(table.roomCode, table.position), uniqueIndex("media_queue_room_item_idx").on(table.roomCode, table.id)]);
 
 export const mediaPlaybackStates = pgTable("media_playback_states", {
-  roomCode: varchar("room_code", { length: 32 }).primaryKey(),
-  currentItemId: varchar("current_item_id", { length: 64 }),
+  roomCode: varchar("room_code", { length: 32 }).primaryKey().references(() => rooms.roomCode, { onDelete: "cascade" }),
+  currentItemId: varchar("current_item_id", { length: 64 }).references(() => mediaQueueItems.id, { onDelete: "set null" }),
   playbackState: varchar("playback_state", { length: 16 }).notNull().default("paused"),
   positionSeconds: doublePrecision("position_seconds").notNull().default(0),
   playbackStartedAt: timestamp("playback_started_at", { withTimezone: true }),

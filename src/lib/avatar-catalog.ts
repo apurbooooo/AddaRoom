@@ -43,9 +43,9 @@ export const AVATAR_CATALOG: AvatarMeta[] = [
   },
   {
     id: "astro-cat-midnight",
-    label: "Astro Cat",
+    label: "Space Cat",
     src: "/avatars/astro-cat-midnight.svg",
-    alt: "Cute cat in a space helmet among the stars",
+    alt: "Orange cat astronaut in a space helmet among the stars",
   },
   {
     id: "isometric-terminal-midnight",
@@ -119,10 +119,31 @@ export function getAvatarVariant(seed: string): AvatarMeta {
 export function getSavedAvatarId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return localStorage.getItem(AVATAR_PREF_KEY);
+    const saved = localStorage.getItem(AVATAR_PREF_KEY);
+    return saved && AVATAR_CATALOG.some((a) => a.id === saved) ? saved : null;
   } catch {
     return null;
   }
+}
+
+/** LocalStorage key for remembering the user's display name between rooms */
+export const DISPLAY_NAME_PREF_KEY = "addaroom_display_name";
+
+export function getSavedDisplayName(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return (localStorage.getItem(DISPLAY_NAME_PREF_KEY) ?? "").slice(0, 30);
+  } catch {
+    return "";
+  }
+}
+
+export function saveDisplayName(name: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const clean = name.trim().slice(0, 30);
+    if (clean) localStorage.setItem(DISPLAY_NAME_PREF_KEY, clean);
+  } catch {}
 }
 
 /**

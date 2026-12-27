@@ -1,7 +1,7 @@
 "use client";
 
 import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
-import { ScreenChatOverlaySettings } from "@/components/chat/screen-chat-overlay-settings";
+import { ScreenChatOverlaySettings, loadOverlayConfig } from "@/components/chat/screen-chat-overlay-settings";
 import { ChatMessagePacket, OverlayChatConfig, ScreenShareQualityMode } from "@/types";
 import { Participant, Track, TrackPublication } from "livekit-client";
 import { Maximize2, Minimize2, MessageSquare, Monitor, Send, Sliders, Volume2, VolumeX, X } from "lucide-react";
@@ -18,6 +18,8 @@ interface ScreenShareStageProps {
     onStopSharing?: () => void;
     qualityMode: ScreenShareQualityMode;
     onChangeQualityMode?: (mode: ScreenShareQualityMode) => void;
+    /** Names of other participants also sharing; only the first sharer is shown. */
+    additionalSharerNames?: string[];
 }
 
 export function ScreenShareStage({
@@ -31,6 +33,7 @@ export function ScreenShareStage({
     onStopSharing,
     qualityMode,
     onChangeQualityMode,
+    additionalSharerNames = [],
 }: ScreenShareStageProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -48,13 +51,24 @@ export function ScreenShareStage({
     const chatEndRef = useRef<HTMLDivElement>(null);
     const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const [overlayConfig, setOverlayConfig] = useState<OverlayChatConfig>({
-        enabled: true,
-        opacity: 0.85,
-        position: "bottom-left",
-        fadeOutSeconds: 8,
-        hideOwnMessages: false,
-    });
+    const [overlayConfig, setOverlayConfig] = useState<OverlayChatConfig>(() =>
+        loadOverlayConfig({
+            enabled: true,
+            opacity: 0.85,
+            position: "bottom-left",
+            fadeOutSeconds: 8,
+            hideOwnMessages: false,
+        }),
+    );
+    const fullscreenHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const showFullscreenHint = (message: string) => {
+        setFullscreenHint(message);
+        if (fullscreenHintTimer.current) clearTimeout(fullscreenHintTimer.current);
+        fullscreenHintTimer.current = setTimeout(() => setFullscreenHint(null), 6000);
+    };
+    useEffect(() => () => {
+        if (fullscreenHintTimer.current) clearTimeout(fullscreenHintTimer.current);
+    }, []);
 
     // Attach screen share video track
     useEffect(() => {
@@ -90,28 +104,41 @@ export function ScreenShareStage({
         };
 
         const handleTrackUnsubscribed = (track: any) => {
-            if (track.source === Track.Source.ScreenShare) track.detach();
-            if (track.source === Track.Source.ScreenShareAudio) track.detach();
+            if (track.source === Track.Source.ScreenShare && videoRef.current) track.detach(videoRef.current);
+            if (track.source === Track.Source.ScreenShareAudio && audioRef.current) track.detach(audioRef.current);
+        };
+        const handleTrackPublished = (publication: any) => {
+            if (publication?.source === Track.Source.ScreenShare || publication?.source === Track.Source.ScreenShareAudio) attachTrack();
+        };
+        const handleTrackUnpublished = (publication: any) => {
+            if (publication?.source === Track.Source.ScreenShare && videoRef.current) publication.track?.detach(videoRef.current);
+            if (publication?.source === Track.Source.ScreenShareAudio && audioRef.current) publication.track?.detach(audioRef.current);
         };
 
         participant.on("trackSubscribed", handleTrackSubscribed);
         participant.on("trackUnsubscribed", handleTrackUnsubscribed);
+        participant.on(isLocal ? "localTrackPublished" : "trackPublished", handleTrackPublished);
+        participant.on(isLocal ? "localTrackUnpublished" : "trackUnpublished", handleTrackUnpublished);
 
-        // Periodically check video dimensions
+        // Periodically check video dimensions; update state only on change.
         const timer = setInterval(() => {
-            if (videoRef.current && videoRef.current.videoWidth > 0) {
-                setActualResolution({
-                    width: videoRef.current.videoWidth,
-                    height: videoRef.current.videoHeight,
-                });
+            const video = videoRef.current;
+            if (video && video.videoWidth > 0) {
+                setActualResolution((prev) =>
+                    prev && prev.width === video.videoWidth && prev.height === video.videoHeight
+                        ? prev
+                        : { width: video.videoWidth, height: video.videoHeight },
+                );
             }
         }, 2000);
 
         return () => {
             participant.off("trackSubscribed", handleTrackSubscribed);
             participant.off("trackUnsubscribed", handleTrackUnsubscribed);
-            screenTrackPub?.track?.detach();
-            screenAudioPub?.track?.detach();
+            participant.off(isLocal ? "localTrackPublished" : "trackPublished", handleTrackPublished);
+            participant.off(isLocal ? "localTrackUnpublished" : "trackUnpublished", handleTrackUnpublished);
+            if (videoRef.current) screenTrackPub?.track?.detach(videoRef.current);
+            if (audioRef.current) screenAudioPub?.track?.detach(audioRef.current);
             clearInterval(timer);
         };
     }, [participant, isLocal]);
@@ -120,8 +147,7 @@ export function ScreenShareStage({
     const toggleFullscreen = async () => {
         if (!containerRef.current) return;
         if (!document.fullscreenElement && typeof containerRef.current.requestFullscreen !== "function") {
-            setFullscreenHint("Fullscreen is unavailable in this browser. Rotate your phone or add AddaRoom to your Home Screen for a room-like view.");
-            window.setTimeout(() => setFullscreenHint(null), 6000);
+            showFullscreenHint("Fullscreen is unavailable in this browser. Rotate your phone or add AddaRoom to your Home Screen for a room-like view.");
             return;
         }
         try {
@@ -141,8 +167,7 @@ export function ScreenShareStage({
             }
         } catch (err) {
             console.warn("Fullscreen toggle error:", err);
-            setFullscreenHint("Your browser could not enter fullscreen. Rotate your phone to view the shared screen wider.");
-            window.setTimeout(() => setFullscreenHint(null), 6000);
+            showFullscreenHint("Your browser could not enter fullscreen. Rotate your phone to view the shared screen wider.");
         }
     };
 
@@ -250,6 +275,7 @@ export function ScreenShareStage({
                         onClick={() => setShowOverlaySettings(true)}
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-xs font-medium text-slate-200 transition-colors shadow-lg"
                         title="Configure Live Screen Chat Overlay"
+                        aria-label="Configure live screen chat overlay"
                     >
                         <Sliders className="w-3.5 h-3.5 text-violet-300" />
                         <span className="hidden md:inline">Chat Overlay</span>
@@ -261,6 +287,8 @@ export function ScreenShareStage({
                             onClick={() => setIsMuted(prev => !prev)}
                             className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-slate-200 transition-colors shadow-lg"
                             title={isMuted ? "Unmute Screen Audio" : "Mute Screen Audio"}
+                            aria-label={isMuted ? "Unmute screen audio" : "Mute screen audio"}
+                            aria-pressed={isMuted}
                         >
                             {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
                         </button>
@@ -271,6 +299,7 @@ export function ScreenShareStage({
                         onClick={toggleFullscreen}
                         className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-slate-200 transition-colors shadow-lg"
                         title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
                     >
                         {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                     </button>
@@ -287,19 +316,46 @@ export function ScreenShareStage({
                 </div>
             </div>
 
+            {additionalSharerNames.length > 0 && (
+                <p role="status" className="absolute left-3 top-16 z-40 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100">
+                    Only the first screen share is shown. Also sharing: {additionalSharerNames.join(", ")}.
+                </p>
+            )}
+            {isLocal && onChangeQualityMode && (
+                <div className="absolute bottom-3 left-3 z-40 flex items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs text-gray-200">
+                    <label htmlFor="screen-share-quality">Share quality</label>
+                    <select
+                        id="screen-share-quality"
+                        value={qualityMode}
+                        onChange={(event) => onChangeQualityMode(event.target.value as ScreenShareQualityMode)}
+                        className="rounded-lg border border-white/15 bg-black px-2 py-1 text-xs text-white"
+                    >
+                        <option value="high">High 1080p30</option>
+                        <option value="high60">High 1080p60</option>
+                        <option value="balanced">Balanced 720p30</option>
+                        <option value="saver">Data saver 480p</option>
+                        <option value="auto">Auto</option>
+                    </select>
+                    <span className="text-gray-300">applies next share</span>
+                </div>
+            )}
+
             {showChat && (
                 <section className="absolute z-40 right-3 top-16 bottom-3 w-[min(22rem,calc(100%-1.5rem))] max-h-[min(34rem,calc(100%-5rem))] flex flex-col rounded-2xl border border-white/15 bg-black/80 backdrop-blur-xl shadow-2xl" aria-label="Screen share chat">
                     <header className="h-12 flex items-center justify-between px-3 border-b border-white/10 shrink-0">
-                        <div className="text-sm font-semibold">Room chat <span className="text-xs text-gray-400">{messages.length}</span></div>
+                        <div className="text-sm font-semibold">Messages ({messages.length})</div>
                         <button onClick={() => setShowChat(false)} className="min-w-11 min-h-11 grid place-items-center text-gray-300 hover:text-white" aria-label="Close chat"><X className="w-4 h-4" /></button>
                     </header>
                     <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3" role="log" aria-live="polite">
-                        {messages.map((message) => <div key={message.id} className="text-sm"><div className="text-xs text-brand font-semibold">{message.senderName} <span className="text-gray-500 font-normal">{new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><p className="mt-0.5 text-gray-100 break-words">{message.text}</p></div>)}
+                        {messages.slice(-300).map((message) => <div key={message.id} className="text-sm"><div className="text-xs text-brand font-semibold">{message.senderName} <span className="text-gray-300 font-normal">{new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><p className="mt-0.5 text-gray-100 break-words [overflow-wrap:anywhere]">{message.text}</p></div>)}
                         <div ref={chatEndRef} />
                     </div>
-                    <form className="p-2 border-t border-white/10 flex gap-2 shrink-0" onSubmit={(event) => { event.preventDefault(); const clean = chatText.trim(); if (clean) onSendMessage(clean); setChatText(""); }}>
-                        <input value={chatText} onChange={(event) => setChatText(event.target.value)} maxLength={2000} placeholder="Message everyone" className="min-w-0 flex-1 h-11 rounded-xl bg-white/10 px-3 text-sm text-white placeholder:text-gray-400 outline-none focus:ring-2 focus:ring-brand" aria-label="Chat message" />
+                    <form className="p-2 border-t border-white/10 shrink-0" onSubmit={(event) => { event.preventDefault(); const clean = chatText.trim().slice(0, 2000); if (clean) onSendMessage(clean); setChatText(""); }}>
+                        <div className="flex gap-2">
+                        <input value={chatText} onChange={(event) => setChatText(event.target.value.slice(0, 2000))} maxLength={2000} placeholder="Message everyone" className="min-w-0 flex-1 h-11 rounded-xl bg-white/10 px-3 text-sm text-white placeholder:text-gray-300 outline-none focus:ring-2 focus:ring-brand" aria-label="Chat message" />
                         <button type="submit" disabled={!chatText.trim()} className="w-11 h-11 rounded-xl bg-brand text-black grid place-items-center disabled:opacity-40" aria-label="Send message"><Send className="w-4 h-4" /></button>
+                        </div>
+                        <div className="mt-1 text-right text-[10px] text-gray-300" aria-live="polite">{chatText.length}/2000</div>
                     </form>
                 </section>
             )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { ChatMessagePacket, OverlayChatConfig } from "@/types";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 
@@ -8,7 +8,6 @@ interface ScreenChatOverlayProps {
   messages: ChatMessagePacket[];
   currentParticipantId: string;
   config: OverlayChatConfig;
-  onUpdateConfig?: (updates: Partial<OverlayChatConfig>) => void;
 }
 
 export function ScreenChatOverlay({
@@ -16,10 +15,17 @@ export function ScreenChatOverlay({
   currentParticipantId,
   config,
 }: ScreenChatOverlayProps) {
+  // Own ticking clock so messages fade out on schedule even when the parent
+  // does not re-render.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!config.enabled) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [config.enabled]);
+
   if (!config.enabled) return null;
 
-  // Filter messages based on time (fade out seconds) and hideOwnMessages
-  const now = Date.now();
   const maxAgeMs = config.fadeOutSeconds * 1000;
 
   const visibleMessages = messages
@@ -33,15 +39,15 @@ export function ScreenChatOverlay({
 
   // Position alignment classes
   const positionClasses = {
-    "bottom-left": "bottom-6 left-6 items-start",
-    "bottom-right": "bottom-6 right-6 items-end",
-    "top-left": "top-14 left-6 items-start",
-    "top-right": "top-14 right-6 items-end",
+    "bottom-left": "justify-end items-start",
+    "bottom-right": "justify-end items-end",
+    "top-left": "justify-start items-start pt-16",
+    "top-right": "justify-start items-end pt-16",
   }[config.position];
 
   return (
     <div
-      className={`pointer-events-none absolute inset-0 z-30 p-4 flex flex-col justify-end ${positionClasses} overflow-hidden`}
+      className={`pointer-events-none absolute inset-0 z-30 p-6 flex flex-col ${positionClasses} overflow-hidden`} aria-hidden="true"
     >
       <div className="flex flex-col gap-2 max-w-sm w-full">
         {visibleMessages.map((msg) => {
@@ -67,7 +73,7 @@ export function ScreenChatOverlay({
                 <span className="font-bold text-[10px] tracking-wide text-brand">
                   {msg.senderName}
                 </span>
-                <span className="text-xs break-words leading-relaxed select-none">
+                <span className="text-xs break-words [overflow-wrap:anywhere] leading-relaxed select-none">
                   {msg.text}
                 </span>
               </div>

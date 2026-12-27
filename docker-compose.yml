@@ -1,86 +1,130 @@
-version: "3.9"
+# AddaRoom self-host stack (see docs/SELF_HOSTING.md).
+#
+# There are NO default secrets in this file. Copy .env.example to .env and
+# set real, generated values first — compose fails fast with a clear error
+# (`:?`) if a required secret is missing, instead of starting with a known
+# credential. Generate secrets with: openssl rand -hex 32
+#
+# Production (with Caddy HTTPS):  docker compose --profile prod up -d --build
+# Local services only:            docker compose up -d postgres livekit
 
 services:
-  # 1. PostgreSQL Database for Room & Anonymous Session Metadata
+  # 1. PostgreSQL database for room & anonymous session metadata.
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.4-alpine
     container_name: addaroom-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-addaroom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set a generated secret in .env (see docs/SELF_HOSTING.md)}
       POSTGRES_DB: ${POSTGRES_DB:-addaroom}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      # Loopback only: the app talks to Postgres over the compose network.
+      # Never publish the database on all interfaces.
+      - "127.0.0.1:5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-addaroom}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-addaroom} -d ${POSTGRES_DB:-addaroom}"]
       interval: 5s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
-  # 2. LiveKit Open Source SFU Media Server
+  # 2. LiveKit open-source SFU media server.
   livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server:v1.8.0
     container_name: addaroom-livekit
     restart: unless-stopped
     command: --config /etc/livekit.yaml
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     ports:
-      - "127.0.0.1:7880:7880" # HTTP / WebSocket signaling; use Caddy in production
-      - "7881:7881"         # WebRTC TCP fallback
-      - "3478:3478/udp"     # TURN relay
-      - "5349:5349/tcp"     # TURN over TLS (configure certificate/domain for production)
+      - "127.0.0.1:7880:7880" # HTTP/WebSocket signaling; Caddy proxies it in prod
+      - "7881:7881" # WebRTC TCP fallback
       - "50000-50050:50000-50050/udp" # WebRTC UDP media traffic
+      # TURN ports are only needed if you enable TURN in livekit.yaml
+      # (requires a domain + TLS certs — see docs/SELF_HOSTING.md):
+      # - "3478:3478/udp"
+      # - "5349:5349/tcp"
     environment:
-      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}"
+      # Keys come from .env, never from livekit.yaml or a committed default.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?LIVEKIT_API_KEY is required - set it in .env (see docs/SELF_HOSTING.md)}: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET is required - set a generated secret in .env}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:7880/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
-  # 3. AddaRoom Next.js Application
+  # 3. AddaRoom Next.js application.
   app:
     build:
       context: .
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_LIVEKIT_URL: ${NEXT_PUBLIC_LIVEKIT_URL:-ws://localhost:7880}
+        # Browser-facing LiveKit URL, inlined at build time. Derived from
+        # DOMAIN_NAME (Caddy proxies /livekit to the SFU) so remote browsers
+        # dial wss://<your-domain>/livekit — not their own localhost.
+        # Override NEXT_PUBLIC_LIVEKIT_URL explicitly for local-only Docker
+        # testing without Caddy (e.g. ws://localhost:7880).
+        NEXT_PUBLIC_LIVEKIT_URL: ${NEXT_PUBLIC_LIVEKIT_URL:-wss://${DOMAIN_NAME:-localhost}/livekit}
     container_name: addaroom-app
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
       livekit:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      - NODE_ENV=production
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-addaroom}
-      - LIVEKIT_URL=http://livekit:7880
-      - NEXT_PUBLIC_LIVEKIT_URL=${NEXT_PUBLIC_LIVEKIT_URL:-ws://localhost:7880}
-      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY:-devkey}
-      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET:-secret}
-      - RATE_LIMIT_SECRET=${RATE_LIMIT_SECRET:-local-development-rate-limit-key}
+      NODE_ENV: production
+      # Derived from the Postgres settings above. Use a URL-safe password
+      # (e.g. `openssl rand -hex 32`) so it needs no percent-encoding here.
+      DATABASE_URL: postgres://${POSTGRES_USER:-addaroom}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set a generated secret in .env}@postgres:5432/${POSTGRES_DB:-addaroom}
+      LIVEKIT_URL: http://livekit:7880
+      NEXT_PUBLIC_LIVEKIT_URL: ${NEXT_PUBLIC_LIVEKIT_URL:-wss://${DOMAIN_NAME:-localhost}/livekit}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?LIVEKIT_API_KEY is required - set it in .env (see docs/SELF_HOSTING.md)}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET is required - set a generated secret in .env}
+      RATE_LIMIT_SECRET: ${RATE_LIMIT_SECRET:?RATE_LIMIT_SECRET is required - set a generated secret in .env}
     command: ["sh", "-c", "node --experimental-strip-types src/server/db/migrate.ts && node server.js"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
-  # 4. Caddy Web Server (Optional - for Production Automated HTTPS)
+  # 4. Caddy reverse proxy with automatic HTTPS (production profile).
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.8.4-alpine
     container_name: addaroom-caddy
     restart: unless-stopped
     depends_on:
-      - app
-      - livekit
+      app:
+        condition: service_healthy
+      livekit:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp" # HTTP/3
     environment:
-      - DOMAIN_NAME=${DOMAIN_NAME:-localhost}
-      - ACME_EMAIL=${ACME_EMAIL:-admin@example.com}
+      # Set DOMAIN_NAME to your real domain in .env for production; the
+      # localhost fallback only gives a local self-signed test site.
+      DOMAIN_NAME: ${DOMAIN_NAME:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     profiles:
       - prod
 
@@ -88,4 +132,3 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
-

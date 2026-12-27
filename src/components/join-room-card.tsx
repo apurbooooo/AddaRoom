@@ -1,27 +1,45 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Users, Lock, LogIn, Loader2, AlertCircle, KeyRound } from "lucide-react";
-import { PublicRoomInfo } from "@/types";
+import type { RoomCapacity, RoomStatus } from "@/types";
 import { saveRoomSession } from "@/lib/session-storage";
 import { PreJoinPreview } from "@/components/pre-join-preview";
 import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
-import { DEFAULT_AVATAR_ID, getSavedAvatarId } from "@/lib/avatar-catalog";
+import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
+
+// Minimal public room shape from GET /api/rooms/[code]; roomCode/hostName
+// are optional so the card works whether or not the API includes them.
+interface JoinRoomInfo {
+  title: string;
+  status: RoomStatus;
+  capacity: RoomCapacity;
+  hasPassword: boolean;
+  participantCount: number;
+  roomCode?: string;
+  hostName?: string;
+}
 
 interface JoinRoomCardProps {
-  room: PublicRoomInfo;
+  room: JoinRoomInfo;
 }
 
 export function JoinRoomCard({ room }: JoinRoomCardProps) {
   const router = useRouter();
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(() => getSavedDisplayName());
   const [avatar, setAvatar] = useState<string>(() => getSavedAvatarId() || DEFAULT_AVATAR_ID);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const submittingRef = useRef(false);
+  const roomCode =
+    room.roomCode ??
+    (typeof window !== "undefined"
+      ? decodeURIComponent(window.location.pathname.split("/").filter(Boolean).pop() ?? "")
+      : "");
 
   const isFull = room.participantCount >= room.capacity;
   const isLocked = room.status === "locked";
@@ -30,20 +48,27 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!displayName.trim()) {
-      setError("Please enter your display name");
+      setError("Please enter your display name.");
       return;
     }
+    if (room.hasPassword && !password) {
+      setError("This room requires a password — please enter it below.");
+      return;
+    }
+    saveDisplayName(displayName);
     setError(null);
     setShowPreview(true);
   };
 
   const completeJoin = async (cameraEnabled: boolean, micEnabled: boolean) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setShowPreview(false);
     setLoading(true);
     setError(null);
 
     try {
-      const res = await fetch(`/api/rooms/${room.roomCode}/join`, {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -53,23 +78,30 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        const code = data.code || data.error;
-        if (code === "WRONG_PASSWORD") {
-          throw new Error("Incorrect password. Please try again.");
-        } else if (code === "PASSWORD_REQUIRED") {
-          throw new Error("This room requires a password to join.");
-        }
-        throw new Error(data.message || data.error || "Failed to join room");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.session) {
+        const code = data?.code || data?.error;
+        const byCode: Record<string, string> = {
+          WRONG_PASSWORD: "Incorrect password. Please try again.",
+          PASSWORD_REQUIRED: "This room requires a password to join.",
+          ROOM_ENDED: "This room has ended and can no longer be joined.",
+          ROOM_LOCKED: "The host has locked this room to new entries.",
+          ROOM_FULL: "This room is full.",
+          ROOM_NOT_FOUND: "This room does not exist or has expired.",
+        };
+        throw new Error(
+          (code && byCode[code]) || data?.message || data?.error || `Failed to join room (HTTP ${res.status}). Please try again.`,
+        );
       }
+      saveDisplayName(displayName);
 
       saveRoomSession(data.session);
-      sessionStorage.setItem(`addaroom:join-media:${room.roomCode}`, JSON.stringify({ cameraEnabled, micEnabled }));
-      router.push(`/room/${room.roomCode}`);
+      sessionStorage.setItem(`addaroom:join-media:${roomCode}`, JSON.stringify({ cameraEnabled, micEnabled }));
+      router.push(`/room/${encodeURIComponent(roomCode)}`);
     } catch (err: any) {
-      setError(err.message || "Failed to join room");
+      setError(err?.message || "Failed to join room. Please try again.");
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
@@ -79,12 +111,11 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
       {/* Room Overview Banner */}
       <div className="p-4 rounded-xl bg-black border border-[#2a2a2a] mb-5">
         <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
-          Private Room
+          Room invite
         </span>
         <h2 className="text-xl font-bold text-white mt-0.5">{room.title}</h2>
         <div className="flex items-center gap-3 mt-2 text-xs text-gray-400">
-          <span>Host: <strong className="text-gray-200">{room.hostName}</strong></span>
-          <span>•</span>
+          {room.hostName && (<><span>Host: <strong className="text-gray-200">{room.hostName}</strong></span><span>•</span></>)}
           <span className="flex items-center gap-1">
             <Users className="w-3.5 h-3.5" />
             <strong className={isFull ? "text-rose-400" : "text-emerald-400"}>
@@ -96,7 +127,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
 
       {/* Capacity & Lock Status alerts */}
       {isFull && (
-        <div className="mb-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+        <div role="alert" className="mb-4 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
           <span>
             <strong>Room Full:</strong> This room has reached its maximum capacity of {room.capacity} participants.
@@ -105,7 +136,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
       )}
 
       {isLocked && !isFull && (
-        <div className="mb-4 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
+        <div role="alert" className="mb-4 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
           <Lock className="w-4 h-4 flex-shrink-0" />
           <span>
             <strong>Room Locked:</strong> The host has temporarily locked this room to new entries.
@@ -123,7 +154,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
       )}
 
       {error && (
-        <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
           {error}
         </div>
       )}
@@ -132,18 +163,20 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
       {!isFull && !isLocked && !isEnded && (
         <form onSubmit={handleJoin} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+            <label htmlFor="join-display-name" className="block text-xs font-semibold text-gray-300 mb-1.5">
               Your Display Name
             </label>
             <div className="flex items-center gap-2.5">
               <input
+                id="join-display-name"
+                autoComplete="nickname"
                 type="text"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Enter your name to join..."
                 maxLength={30}
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
               <div className="flex-shrink-0" title="Selected avatar preview">
                 <AvatarPortrait avatarId={avatar} size={44} className="border border-[#2a2a2a]" />
@@ -157,17 +190,19 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
           {/* Password field — only shown when room has a password set */}
           {room.hasPassword && (
             <div>
-              <label className="block text-xs font-semibold text-gray-300 mb-1.5 flex items-center gap-1.5">
+              <label htmlFor="join-room-password" className="block text-xs font-semibold text-gray-300 mb-1.5 flex items-center gap-1.5">
                 <KeyRound className="w-3 h-3" />
                 Room Password
               </label>
               <input
+                id="join-room-password"
+                autoComplete="current-password"
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter room password..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
             </div>
           )}

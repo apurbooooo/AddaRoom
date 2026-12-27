@@ -1,51 +1,51 @@
-import { NextResponse } from "next/server";
-import { roomStore } from "@/server/db";
+import { roomStore, RoomCodeCollisionError } from "@/server/db";
 import { createRoomSchema } from "@/lib/validations";
 import { generateRoomCode, generateSessionSecret } from "@/lib/crypto";
 import { assertLiveKitConfigured, createLiveKitToken } from "@/server/livekit";
-import { checkEndpointRateLimit } from "@/server/rate-limit";
 import { getClientLiveKitUrl } from "@/lib/livekit-url";
+import { maybePurgeExpired } from "@/server/cleanup";
+import { json, parseJsonBody, rateLimitGuard, validationError, internalError } from "@/server/api-helpers";
 
 export async function POST(req: Request) {
   try {
     assertLiveKitConfigured();
-    if (!(await checkEndpointRateLimit(req, "create-room"))) {
-      return NextResponse.json({ error: "RATE_LIMITED", message: "Too many room creation requests. Try again later." }, {
-        status: 429,
-        headers: { "Retry-After": "900" },
-      });
-    }
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-    const parsed = createRoomSchema.safeParse(body);
+    const limited = await rateLimitGuard(req, "create-room", "Too many room creation requests. Try again later.");
+    if (limited) return limited;
 
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = createRoomSchema.safeParse(parsedBody.body);
     if (!parsed.success) {
-      return NextResponse.json(
-        {
-          error: "VALIDATION_ERROR",
-          message: parsed.error.issues[0]?.message || "Please check the room details and try again.",
-          details: parsed.error.flatten(),
-        },
-        { status: 400 }
+      return validationError(
+        parsed.error.issues[0]?.message || "Please check the room details and try again.",
+        parsed.error.flatten(),
       );
     }
 
     const { title, capacity, hostName, avatar } = parsed.data;
     const sessionSecret = generateSessionSecret();
-    const roomCode = generateRoomCode();
 
-    const { room, hostParticipant } = await roomStore.createRoom({
-      roomCode,
-      title,
-      capacity,
-      hostName,
-      hostAvatar: avatar,
-      sessionSecret,
-    });
+    // Opportunistic cleanup of expired data (throttled, best-effort).
+    await maybePurgeExpired();
+
+    // Room-code collision retry: regenerate the code and try again.
+    let created: Awaited<ReturnType<typeof roomStore.createRoom>> | null = null;
+    for (let attempt = 0; attempt < 5 && !created; attempt++) {
+      try {
+        created = await roomStore.createRoom({
+          roomCode: generateRoomCode(),
+          title,
+          capacity,
+          hostName,
+          hostAvatar: avatar,
+          sessionSecret,
+        });
+      } catch (err) {
+        if (!(err instanceof RoomCodeCollisionError)) throw err;
+      }
+    }
+    if (!created) throw new Error("Could not allocate a unique room code");
+    const { room, hostParticipant } = created;
 
     const livekitToken = await createLiveKitToken({
       roomCode: room.roomCode,
@@ -53,36 +53,34 @@ export async function POST(req: Request) {
       participantName: hostParticipant.displayName,
       isHost: true,
       avatar: hostParticipant.avatar,
-      canPublish: true,
+      canScreenShare: hostParticipant.canScreenShare,
+      isMutedByHost: hostParticipant.isMutedByHost,
+      allowScreenShare: room.settings.allowScreenShare,
+      allowChat: room.settings.allowChat,
     });
 
-    const livekitUrl = getClientLiveKitUrl();
-
-    return NextResponse.json({
+    return json({
       room: {
         id: room.id,
         roomCode: room.roomCode,
         title: room.title,
         capacity: room.capacity,
         status: room.status,
+        hasPassword: false,
       },
       session: {
         roomId: room.id,
         roomCode: room.roomCode,
         participantId: hostParticipant.id,
-        sessionSecret: sessionSecret,
+        sessionSecret,
         displayName: hostParticipant.displayName,
         avatar: hostParticipant.avatar,
         role: "host",
       },
       livekitToken,
-      livekitUrl,
+      livekitUrl: getClientLiveKitUrl(),
     });
-  } catch (error: any) {
-    console.error("[API /api/rooms] Error creating room:", error?.message || error, error?.stack);
-    return NextResponse.json(
-      { error: error?.message || "Failed to create room. Please try again." },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalError("/api/rooms", error, "Failed to create room. Please try again.");
   }
 }

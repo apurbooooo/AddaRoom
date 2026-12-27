@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/rate-limit", () => ({
   checkEndpointRateLimit: vi.fn().mockResolvedValue(true),
+  checkRoomJoinAttemptLimit: vi.fn().mockResolvedValue(true),
 }));
 
 describe("room validation API routes", () => {
@@ -33,7 +34,7 @@ describe("room validation API routes", () => {
   it("returns useful join-room validation details", async () => {
     const { POST } = await import("@/app/api/rooms/[code]/join/route");
     const response = await POST(
-      new Request("http://localhost/api/rooms/abcde/join", {
+      new Request("http://localhost/api/rooms/abcde-fghjk/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -41,7 +42,7 @@ describe("room validation API routes", () => {
           avatar: "unknown-avatar-id",
         }),
       }),
-      { params: Promise.resolve({ code: "abcde" }) },
+      { params: Promise.resolve({ code: "abcde-fghjk" }) },
     );
 
     expect(response.status).toBe(400);

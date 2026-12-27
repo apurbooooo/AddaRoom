@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useRef } from "react";
-import { X, Youtube, Link, Film, Plus, AlertCircle } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { X, Youtube, Link, Plus, AlertCircle } from "lucide-react";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { MediaQueueItem } from "@/types";
 import { extractYouTubeVideoId, validateDirectMediaUrl } from "@/lib/media-source-validation";
 
@@ -13,7 +14,7 @@ interface AddMediaDialogProps {
   localDisplayName: string;
 }
 
-type Tab = "youtube" | "url" | "file";
+type Tab = "youtube" | "url";
 
 export function AddMediaDialog({
   isOpen,
@@ -28,11 +29,17 @@ export function AddMediaDialog({
   const [urlInput, setUrlInput] = useState("");
   const [urlTitle, setUrlTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+  const modal = useModalDialog(isOpen, onClose);
+
+  useEffect(() => {
+    if (isOpen) submittingRef.current = false;
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleAdd = () => {
+    if (submittingRef.current) return;
     setError(null);
 
     if (activeTab === "youtube") {
@@ -45,6 +52,7 @@ export function AddMediaDialog({
         setError("Could not extract a valid YouTube video ID from the input.");
         return;
       }
+      submittingRef.current = true;
       onAddItem({
         type: "youtube",
         title: youtubeTitle.trim() || "YouTube Video",
@@ -68,6 +76,7 @@ export function AddMediaDialog({
         setError(validatedUrl.reason);
         return;
       }
+      submittingRef.current = true;
       onAddItem({
         type: "url",
         title: urlTitle.trim() || urlInput.trim().split("/").pop() || "Video",
@@ -81,41 +90,36 @@ export function AddMediaDialog({
       return;
     }
 
-    if (activeTab === "file") {
-      const file = fileRef.current?.files?.[0];
-      if (!file) {
-        setError("Please select a video file.");
-        return;
-      }
-      setError("Local files cannot be shared through a browser blob URL. Use screen sharing with system/tab audio, or add a hosted MP4/WebM URL.");
-    }
   };
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "youtube", label: "YouTube", icon: <Youtube className="w-3.5 h-3.5" /> },
     { id: "url", label: "Video URL", icon: <Link className="w-3.5 h-3.5" /> },
-    { id: "file", label: "Local File", icon: <Film className="w-3.5 h-3.5" /> },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="w-full max-w-md bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm" {...modal.backdropProps}>
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Add media to queue" className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl text-white">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#2a2a2a]">
           <h3 className="text-base font-bold">Add to Queue</h3>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#1a1a1a] transition-colors"
+            aria-label="Close add media dialog"
+            className="min-w-11 min-h-11 grid place-items-center rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#2a2a2a]">
+        <div className="flex border-b border-[#2a2a2a]" role="tablist" aria-label="Media source">
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => { setActiveTab(tab.id); setError(null); }}
               className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition-colors border-b-2 ${
                 activeTab === tab.id
@@ -131,7 +135,7 @@ export function AddMediaDialog({
         {/* Content */}
         <div className="p-4 space-y-3">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2">
+            <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -140,23 +144,26 @@ export function AddMediaDialog({
           {activeTab === "youtube" && (
             <>
               <div>
-                <label className="block text-xs text-gray-400 mb-1.5">YouTube URL or Video ID</label>
+                <label htmlFor="add-media-youtube" className="block text-xs text-gray-300 mb-1.5">YouTube URL or Video ID</label>
                 <input
+                  id="add-media-youtube"
+                  data-autofocus
+                  autoComplete="off"
                   type="text"
                   value={youtubeInput}
                   onChange={(e) => setYoutubeInput(e.target.value)}
                   placeholder="https://youtube.com/watch?v=... or video ID"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs text-gray-400 mb-1.5">Title (optional)</label>
+                <label className="block text-xs text-gray-300 mb-1.5">Title (optional)</label>
                 <input
                   type="text"
                   value={youtubeTitle}
                   onChange={(e) => setYoutubeTitle(e.target.value)}
                   placeholder="YouTube Video"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
             </>
@@ -165,42 +172,33 @@ export function AddMediaDialog({
           {activeTab === "url" && (
             <>
               <div>
-                <label className="block text-xs text-gray-400 mb-1.5">Video URL</label>
+                <label htmlFor="add-media-url" className="block text-xs text-gray-300 mb-1.5">Video URL</label>
                 <input
+                  id="add-media-url"
+                  autoComplete="off"
                   type="url"
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                   placeholder="https://example.com/video.mp4"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-xs text-gray-400 mb-1.5">Title (optional)</label>
+                <label className="block text-xs text-gray-300 mb-1.5">Title (optional)</label>
                 <input
                   type="text"
                   value={urlTitle}
                   onChange={(e) => setUrlTitle(e.target.value)}
                   placeholder="My Video"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
             </>
           )}
 
-          {activeTab === "file" && (
-            <div>
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs mb-3">
-                Secure shared uploads are not configured for this room. Local files stay on your device; use screen sharing with system/tab audio, or a hosted MP4/WebM URL.
-              </div>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="video/*"
-                className="w-full text-xs text-gray-400 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand/20 file:text-brand hover:file:bg-brand/30 file:cursor-pointer cursor-pointer"
-              />
-            </div>
-          )}
-
+          <p className="text-[11px] text-gray-300">
+            Local files can&apos;t be queued — there&apos;s no shared upload. Use screen sharing for a local file, or add a hosted MP4/WebM URL.
+          </p>
           <button
             onClick={handleAdd}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all min-h-[44px]"

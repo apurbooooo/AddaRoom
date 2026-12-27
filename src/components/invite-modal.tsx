@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import QRCode from "qrcode";
 import { Copy, Check, Share2, X, QrCode } from "lucide-react";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 interface InviteModalProps {
   isOpen: boolean;
@@ -15,10 +16,14 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [qrError, setQrError] = useState(false);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const modal = useModalDialog(isOpen, onClose);
 
   const inviteUrl = typeof window !== "undefined"
-    ? `${window.location.origin}/join/${roomCode}`
-    : `https://addaroom.local/join/${roomCode}`;
+    ? `${window.location.origin}/join/${encodeURIComponent(roomCode)}`
+    : `/join/${encodeURIComponent(roomCode)}`;
 
   useEffect(() => {
     if (isOpen && inviteUrl) {
@@ -30,28 +35,28 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           light: "#ffffff",
         },
       })
-        .then(setQrDataUrl)
-        .catch(console.error);
+        .then((url) => { setQrDataUrl(url); setQrError(false); })
+        .catch(() => { setQrDataUrl(""); setQrError(true); });
     }
   }, [isOpen, inviteUrl]);
 
+  useEffect(() => () => { timersRef.current.forEach(clearTimeout); }, []);
+
   if (!isOpen) return null;
 
-  const handleCopyLink = async () => {
+  const copyText = async (text: string, kind: "link" | "code") => {
     try {
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
-    } catch {}
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      setFeedback(kind === "link" ? "Invite link copied." : "Room code copied.");
+      if (kind === "link") setCopiedLink(true); else setCopiedCode(true);
+      timersRef.current.push(setTimeout(() => { setCopiedLink(false); setCopiedCode(false); }, 2000));
+    } catch {
+      setFeedback(`Copy failed — select and copy the ${kind === "link" ? "link" : "code"} manually.`);
+    }
   };
-
-  const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(roomCode);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    } catch {}
-  };
+  const handleCopyLink = () => copyText(inviteUrl, "link");
+  const handleCopyCode = () => copyText(roomCode, "code");
 
   const handleNativeShare = async () => {
     if (navigator.share) {
@@ -61,16 +66,21 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           text: `Jump into "${roomTitle}" on AddaRoom! No registration needed.`,
           url: inviteUrl,
         });
-      } catch {}
+      } catch (err: any) {
+        if (err?.name !== "AbortError") setFeedback("Sharing failed — copy the invite link instead.");
+      }
+    } else {
+      setFeedback("Sharing is not supported in this browser — copy the invite link instead.");
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="invite-modal relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl text-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200" {...modal.backdropProps}>
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Invite friends" className="invite-modal relative w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl text-slate-100">
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800/80 transition-colors"
+          aria-label="Close invite dialog"
+          className="absolute top-4 right-4 min-w-11 min-h-11 grid place-items-center text-slate-300 hover:text-white rounded-lg hover:bg-slate-800/80 transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -81,7 +91,8 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           </div>
           <div>
             <h3 className="text-lg font-bold text-white">Invite Friends</h3>
-            <p className="text-xs text-slate-400">Share this room with your circle</p>
+            <p className="text-xs text-slate-300">Anyone with this code or link can join unless the room is locked or password-protected.</p>
+        {feedback && <p role="status" aria-live="polite" className="mt-3 rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-200">{feedback}</p>}
           </div>
         </div>
 
@@ -91,12 +102,17 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
         </div>
 
         {/* QR Code */}
+        {qrError && (
+          <p role="alert" className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            QR code could not be generated — share the room code or link below instead.
+          </p>
+        )}
         {qrDataUrl && (
           <div className="flex flex-col items-center justify-center p-4 rounded-xl bg-slate-950/40 border border-slate-800/60 mb-5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={qrDataUrl}
-              alt="QR Code"
+              alt={`QR code linking to join room ${roomCode}`}
               className="w-40 h-40 rounded-lg shadow-inner bg-white p-1"
             />
             <p className="mt-2 text-[11px] text-slate-400 flex items-center gap-1">
@@ -107,11 +123,11 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
 
         {/* Room Code */}
         <div className="mb-4">
-          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+          <span id="invite-room-code-label" className="block text-xs font-medium text-slate-300 mb-1.5">
             Room Code
-          </label>
+          </span>
           <div className="flex items-center gap-2">
-            <div className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-sm tracking-widest text-violet-300 font-bold">
+            <div aria-labelledby="invite-room-code-label" className="flex-1 min-w-0 break-all px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-sm tracking-widest text-violet-300 font-bold">
               {roomCode}
             </div>
             <button
@@ -126,15 +142,17 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
 
         {/* Invite URL */}
         <div className="mb-5">
-          <label className="block text-xs font-medium text-slate-400 mb-1.5">
+          <label htmlFor="invite-direct-link" className="block text-xs font-medium text-slate-300 mb-1.5">
             Direct Link
           </label>
           <div className="flex items-center gap-2">
             <input
+              id="invite-direct-link"
+              data-autofocus
               type="text"
               readOnly
               value={inviteUrl}
-              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 focus:outline-none select-all"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none select-all"
             />
             <button
               onClick={handleCopyLink}

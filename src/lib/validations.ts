@@ -8,64 +8,111 @@ const legacyAvatarIds = new Set(["👑", "👋"]);
  * Accept the legacy emoji values that may still be submitted by older clients,
  * but persist a catalog ID so new room data has one consistent representation.
  */
-const avatarSchema = z.string().trim().refine(
+const avatarSchema = z.string().trim().max(64).refine(
   (value) => avatarIds.has(value) || legacyAvatarIds.has(value),
   "Choose an avatar from the gallery",
 ).transform((value) => legacyAvatarIds.has(value) ? DEFAULT_AVATAR_ID : value);
 
+// Control characters and bidi-override characters enable display spoofing in
+// names/titles; reject them everywhere user-visible text is accepted.
+const UNSAFE_TEXT = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/;
+const safeText = (schema: z.ZodString) =>
+  schema.refine((value) => !UNSAFE_TEXT.test(value), "Text contains unsupported characters");
+
+const titleSchema = safeText(z.string().trim().min(2, "Room title must be at least 2 characters").max(60, "Room title too long"));
+const displayNameSchema = (label: string) =>
+  safeText(z.string().trim().min(1, `${label} is required`).max(30, "Name too long"));
+
+// Every schema is .strict(): unknown keys are rejected rather than ignored.
 export const createRoomSchema = z.object({
-  title: z.string().trim().min(2, "Room title must be at least 2 characters").max(60, "Room title too long"),
+  title: titleSchema,
   capacity: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(6)]),
-  hostName: z.string().trim().min(1, "Name must be at least 1 character").max(30, "Name too long"),
+  hostName: displayNameSchema("Name"),
   avatar: avatarSchema.optional().default(DEFAULT_AVATAR_ID),
-});
+}).strict();
 
 export const joinRoomSchema = z.object({
-  displayName: z.string().trim().min(1, "Display name is required").max(30, "Display name too long"),
+  displayName: displayNameSchema("Display name"),
   avatar: avatarSchema.optional().default(DEFAULT_AVATAR_ID),
-});
+}).strict();
 
-export const sessionAuthSchema = z.object({
-  participantId: z.string().min(1),
-  sessionSecret: z.string().min(1),
-});
+const authFields = {
+  participantId: z.string().min(1).max(64),
+  sessionSecret: z.string().min(1).max(128),
+};
 
-export const lockRoomSchema = sessionAuthSchema.extend({
+export const sessionAuthSchema = z.object({ ...authFields }).strict();
+
+export const lockRoomSchema = z.object({
+  ...authFields,
   locked: z.boolean(),
-});
+}).strict();
 
-export const updateTitleSchema = sessionAuthSchema.extend({
-  title: z.string().trim().min(2).max(60),
-});
+export const updateTitleSchema = z.object({
+  ...authFields,
+  title: titleSchema,
+}).strict();
 
-export const moderateRoomSchema = sessionAuthSchema.extend({
+export const moderateRoomSchema = z.object({
+  ...authFields,
   action: z.enum(["kick", "mute", "transfer_host", "toggle_screen_share"]),
-  targetParticipantId: z.string().min(1),
+  targetParticipantId: z.string().min(1).max(64),
   canScreenShare: z.boolean().optional(),
   muted: z.boolean().optional(),
-}).refine((data) => data.action !== "mute" || typeof data.muted === "boolean", {
+}).strict().refine((data) => data.action !== "mute" || typeof data.muted === "boolean", {
   message: "Mute action requires an explicit muted value",
   path: ["muted"],
+}).refine((data) => data.action !== "toggle_screen_share" || typeof data.canScreenShare === "boolean", {
+  // Default-deny: omitting canScreenShare must never grant screen share.
+  message: "Screen-share action requires an explicit canScreenShare value",
+  path: ["canScreenShare"],
 });
 
-export const setRoomPasswordSchema = sessionAuthSchema.extend({
-  password: z.string().max(50).optional(), // undefined / empty string = remove password
-});
+/**
+ * Room passwords: minimum 4 characters after trimming when SETTING a new
+ * password (empty/absent/null removes it). Verification deliberately has no
+ * minimum so passwords set before this rule (even 1 character) still work.
+ * Max 50 keeps typical input well under bcrypt's 72-byte truncation limit.
+ */
+export const MIN_ROOM_PASSWORD_LENGTH = 4;
 
-export const joinRoomWithPasswordSchema = joinRoomSchema.extend({
+export const setRoomPasswordSchema = z.object({
+  ...authFields,
+  password: z.string().max(50).nullable().optional(),
+}).strict().refine(
+  (data) => {
+    if (data.password === undefined || data.password === null) return true;
+    const trimmed = data.password.trim();
+    return trimmed.length === 0 || trimmed.length >= MIN_ROOM_PASSWORD_LENGTH;
+  },
+  {
+    message: `Room password must be at least ${MIN_ROOM_PASSWORD_LENGTH} characters`,
+    path: ["password"],
+  },
+);
+
+export const joinRoomWithPasswordSchema = z.object({
+  displayName: displayNameSchema("Display name"),
+  avatar: avatarSchema.optional().default(DEFAULT_AVATAR_ID),
+  // No minimum on join: legacy short passwords must keep verifying.
   password: z.string().max(50).optional(),
-});
+}).strict();
 
-export const mediaQueueAddSchema = sessionAuthSchema.extend({
+export const mediaQueueAddSchema = z.object({
+  ...authFields,
+  action: z.literal("add"),
   sourceType: z.enum(["youtube", "direct"]),
   sourceUrl: z.string().trim().min(1).max(2048),
-  title: z.string().trim().min(1).max(200),
-});
+  title: safeText(z.string().trim().min(1).max(200)),
+}).strict();
 
-export const mediaQueuePlaybackSchema = sessionAuthSchema.extend({
+export const mediaQueuePlaybackSchema = z.object({
+  ...authFields,
   action: z.enum(["play", "pause", "seek", "restart", "ended"]),
-  currentItemId: z.string().nullable().optional(),
+  currentItemId: z.string().min(1).max(64).nullable().optional(),
   positionSeconds: z.number().finite().min(0).max(24 * 60 * 60),
   playbackRate: z.number().finite().min(0.5).max(2).optional(),
-  expectedVersion: z.number().int().min(0).optional(),
-});
+  // Required: optimistic concurrency is not optional. Omitting it used to
+  // mean silent last-write-wins between participants.
+  expectedVersion: z.number().int().min(0),
+}).strict();

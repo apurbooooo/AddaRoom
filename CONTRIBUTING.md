@@ -16,38 +16,52 @@ AddaRoom is committed to a **free-first and open-source strategy**. Our mission 
 
 ## Development Setup
 
+Requirements: **Node.js ≥ 20** and **pnpm 10.34.10** (pinned in `package.json` via `packageManager`).
+
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/your-username/AddaRoom.git
+   git clone https://github.com/apurbooooo/AddaRoom.git
    cd AddaRoom
    ```
 
-2. **Install dependencies**:
+2. **Install dependencies** (corepack provides the pinned pnpm):
    ```bash
+   corepack enable
    pnpm install
    ```
 
-3. **Start local services with Docker Compose**:
+3. **Configure environment**:
    ```bash
-   docker compose up postgres livekit -d
+   cp .env.example .env.local
+   ```
+   Fill in LiveKit values (a free LiveKit Cloud dev project works). Without `DATABASE_URL`, local dev uses an in-memory store. Never commit a filled-in env file.
+
+4. **(Optional) Start local Postgres + LiveKit with Docker Compose**:
+   Compose has no default secrets, so create `.env` with generated values first (see [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)), then:
+   ```bash
+   docker compose up -d postgres livekit
    ```
 
-4. **Run the Next.js development server**:
+5. **Run the dev server**:
    ```bash
    pnpm dev
    ```
 
-5. **Run test suite**:
+6. **Run the checks** before opening a PR:
    ```bash
-   pnpm test
+   pnpm lint        # ESLint flat config; warnings are OK, errors are not
+   pnpm typecheck   # tsc --noEmit
+   pnpm test        # Vitest unit tests
+   pnpm build       # production build
    ```
 
 ---
 
 ## Core Guidelines
 
-- **No Paid Mandatory Dependencies**: Features must never require paid cloud platforms, proprietary video APIs, or credit card requirements.
-- **Strict Capacity Limits**: Respect the 2, 3, 4, and 6 participant limits with atomic database enforcement.
-- **Preserve Documentation & Comments**: Always maintain high quality documentation.
-- **Mobile First**: Verify that all UI changes render cleanly across mobile portrait and landscape viewports.
-
+- **No paid mandatory dependencies**: Features must never require paid cloud platforms, proprietary video APIs, or credit cards.
+- **Strict capacity limits**: Respect the 2, 3, 4, and 6 participant limits with atomic database enforcement.
+- **No secrets in git**: No credentials, tokens, or filled-in `.env*` files — placeholders only in `.env.example`.
+- **Docs move with code**: Update README/docs in the same PR when behavior, quotas, or setup steps change. Token TTL is 2 hours; brand is neon cyan `#27dfff` / violet `#a855f7`.
+- **Mobile first**: Verify UI changes across mobile portrait/landscape and desktop; keep touch targets ≥ 44px where practical.
+- **Honest testing claims**: Say which checks actually ran (unit tests vs. browser vs. real devices). There are no live Postgres/LiveKit integration or E2E tests yet — see [docs/TESTING.md](docs/TESTING.md).

@@ -1,42 +1,54 @@
-import { NextResponse } from "next/server";
 import { roomStore } from "@/server/db";
 import { sessionAuthSchema } from "@/lib/validations";
+import { revokeLiveKitParticipant, notifyLiveKitHostTransferred } from "@/server/livekit";
+import {
+  json, parseJsonBody, rateLimitGuard, resolveRoom, authenticateParticipant,
+  validationError, internalError,
+} from "@/server/api-helpers";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    const limited = await rateLimitGuard(req, "room-mutate");
+    if (limited) return limited;
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = sessionAuthSchema.safeParse(parsedBody.body);
+    if (!parsed.success) return validationError("Invalid credentials");
+
     const { code } = await params;
-    let body: unknown;
+    const resolved = await resolveRoom(code);
+    if ("response" in resolved) return resolved.response;
+    const { room } = resolved;
+
+    const auth = await authenticateParticipant(room, parsed.data.participantId, parsed.data.sessionSecret);
+    if ("response" in auth) return auth.response;
+
+    // DB leave first (incl. host promotion, also in locked rooms) so the
+    // leave always sticks; then disconnect + revoke the LiveKit token so
+    // the unexpired JWT cannot reconnect directly, bypassing join checks.
+    const result = await roomStore.leaveRoom(auth.participant.id);
+
+    let livekitRevoked = true;
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      await revokeLiveKitParticipant(room.roomCode, auth.participant.id);
+    } catch (err) {
+      livekitRevoked = false;
+      console.error("[API /leave] LiveKit revoke failed:", err instanceof Error ? err.message : err);
+    }
+    if (result.promotedParticipantId) {
+      await notifyLiveKitHostTransferred(room.roomCode, result.promotedParticipantId);
     }
 
-    const parsed = sessionAuthSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid credentials" }, { status: 400 });
-    }
-
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-
-    const { participantId, sessionSecret } = parsed.data;
-    const participant = await roomStore.verifyParticipantSession(room.id, participantId, sessionSecret);
-    if (!participant) {
-      return NextResponse.json({ error: "Unauthorized session" }, { status: 401 });
-    }
-
-    await roomStore.leaveRoom(participantId);
-
-    return NextResponse.json({ success: true, message: "Left room successfully" });
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/leave] Error leaving room:", error?.message || error, error?.stack);
-    return NextResponse.json({ error: "Failed to leave room" }, { status: 500 });
+    return json({
+      success: true,
+      message: "Left room successfully",
+      promotedParticipantId: result.promotedParticipantId,
+      livekitRevoked,
+    });
+  } catch (error) {
+    return internalError("/api/rooms/[code]/leave", error, "Failed to leave room");
   }
 }
-

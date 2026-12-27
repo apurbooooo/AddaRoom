@@ -43,7 +43,8 @@ export function ParticipantGrid({
   ];
 
   // Check if anyone is currently sharing their screen
-  const screenSharer = allParticipants.find((p) => p.isScreenShareEnabled);
+  const screenSharers = allParticipants.filter((p) => p.isScreenShareEnabled);
+  const screenSharer = screenSharers[0];
 
   if (screenSharer) {
     return (
@@ -61,6 +62,7 @@ export function ParticipantGrid({
             onStopSharing={onStopScreenShare}
             qualityMode={qualityMode}
             onChangeQualityMode={onChangeQualityMode}
+            additionalSharerNames={screenSharers.slice(1).map((p) => p.name || p.identity)}
           />
         </div>
 

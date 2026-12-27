@@ -14,7 +14,12 @@ export function isRenderableCameraTrack(track: { source?: Track.Source; kind?: T
 }
 
 export function getCameraTransform(options: { isLocal: boolean; mirrorLocalPreview?: boolean; source?: Track.Source }): string {
-  // Camera frames are rendered exactly as published. Mirroring the local tile
-  // also mirrors readable labels and controls overlaid on the video.
+  // Mirror only the local camera preview (the familiar selfie view). Remote
+  // cameras and screen shares are never mirrored, so shared text stays
+  // readable. The transform applies to the <video> element only, not to
+  // labels/controls overlaid on the tile.
+  if (options.isLocal && options.source === Track.Source.Camera && options.mirrorLocalPreview !== false) {
+    return "scaleX(-1)";
+  }
   return "none";
 }

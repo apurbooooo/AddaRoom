@@ -1,51 +1,49 @@
-import { NextResponse } from "next/server";
 import { roomStore } from "@/server/db";
+import {
+  json, apiError, roomNotFound, parseRoomCodeParam, rateLimitGuard, internalError,
+} from "@/server/api-helpers";
 
+/**
+ * Public, unauthenticated room lookup. Returns ONLY the minimal fields a
+ * join page needs — no roster, no participant IDs, no host name (those
+ * were previously disclosed for locked/password rooms too).
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
-    const { code } = await params;
-    const room = await roomStore.getRoomByCode(code);
+    const limited = await rateLimitGuard(req, "room-read", "Too many room lookups. Try again later.");
+    if (limited) return limited;
 
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
+    const { code } = await params;
+    const normalized = parseRoomCodeParam(code);
+    if (!normalized) return roomNotFound();
+
+    const room = await roomStore.getRoomByCode(normalized);
+    if (!room) return roomNotFound();
+    if (room.status === "ended") {
+      return apiError("ROOM_ENDED", "This room has ended.", 410);
     }
-    if (room.status === "ended" || room.expiresAt.getTime() <= Date.now()) {
-      return NextResponse.json({ error: "ROOM_ENDED", message: "This room has ended or expired." }, { status: 410 });
+    if (room.expiresAt.getTime() <= Date.now()) {
+      return apiError("ROOM_EXPIRED", "This room has expired.", 410);
     }
 
     const participants = await roomStore.getActiveParticipants(room.id);
-    const host = participants.find((p) => p.id === room.hostParticipantId);
 
-    return NextResponse.json({
+    return json({
       room: {
-        id: room.id,
-        roomCode: room.roomCode,
+        code: room.roomCode,
         title: room.title,
-        capacity: room.capacity,
         status: room.status,
-        hostName: host ? host.displayName : "Host",
-        participantCount: participants.length,
+        capacity: room.capacity,
         hasPassword: !!room.roomPasswordHash,
-        participants: participants.map((p) => ({
-          id: p.id,
-          displayName: p.displayName,
-          avatar: p.avatar,
-          role: p.role,
-          joinedAt: p.joinedAt.toISOString(),
-          canScreenShare: p.canScreenShare,
-          isMutedByHost: p.isMutedByHost,
-        })),
+        participantCount: participants.length,
+        createdAt: room.createdAt.toISOString(),
+        expiresAt: room.expiresAt.toISOString(),
       },
     });
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]] Error fetching room details:", error?.message || error, error?.stack);
-    return NextResponse.json(
-      { error: "Failed to fetch room details" },
-      { status: 500 }
-    );
+  } catch (error) {
+    return internalError("/api/rooms/[code]", error, "Failed to fetch room details");
   }
 }
-

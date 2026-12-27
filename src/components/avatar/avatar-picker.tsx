@@ -23,7 +23,7 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
         <label className="block text-xs font-semibold text-gray-300">
           Choose your avatar
         </label>
-        <span className="text-[11px] text-gray-500 font-medium">
+        <span className="text-[11px] text-gray-300 font-medium">
           {AVATAR_CATALOG.find((a) => a.id === selectedId)?.label ?? "Custom Avatar"}
         </span>
       </div>
@@ -31,7 +31,7 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
       <div
         role="radiogroup"
         aria-label="Choose your avatar"
-        className="grid grid-cols-4 sm:grid-cols-6 gap-2 p-2 rounded-xl bg-black/60 border border-[#222222] max-h-48 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-gray-800"
+        className="grid grid-cols-3 sm:grid-cols-4 gap-2 p-2 rounded-xl bg-black/60 border border-[#222222] max-h-56 overflow-y-auto overflow-x-hidden scrollbar-thin scrollbar-thumb-gray-800"
       >
         {AVATAR_CATALOG.map((avatar) => {
           const isSelected = selectedId === avatar.id;
@@ -49,7 +49,7 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
                   : "bg-[#141414] border border-white/5 hover:border-white/20 hover:bg-[#1a1a1a]"
               }`}
             >
-              <div className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full overflow-hidden bg-black/40 flex-shrink-0">
+              <div className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full overflow-hidden bg-gradient-to-br from-cyan-500/30 via-slate-700 to-violet-500/30 flex-shrink-0">
                 <Image
                   src={avatar.src}
                   alt={avatar.alt}
@@ -59,15 +59,13 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
                   unoptimized
                 />
                 {isSelected && (
-                  <div className="absolute inset-0 bg-brand/20 backdrop-blur-[0.5px] flex items-center justify-center">
-                    <div className="w-4 h-4 rounded-full bg-brand flex items-center justify-center text-black shadow">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </div>
+                  <div className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-brand flex items-center justify-center text-black shadow ring-1 ring-black" aria-hidden="true">
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
                   </div>
                 )}
               </div>
               <span
-                className={`text-[10px] font-medium truncate max-w-[50px] leading-tight ${
+                className={`text-[10px] font-medium break-words text-center leading-tight ${
                   isSelected ? "text-brand font-semibold" : "text-gray-400 group-hover:text-gray-200"
                 }`}
               >

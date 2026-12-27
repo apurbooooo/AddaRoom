@@ -5,9 +5,36 @@ import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { JoinRoomCard } from "@/components/join-room-card";
 import { AnimatedBackground } from "@/components/ui/animated-background";
-import { PublicRoomInfo } from "@/types";
-import { getRoomSession } from "@/lib/session-storage";
-import { Loader2, AlertCircle } from "lucide-react";
+import { ClientSession, PublicRoomInfo } from "@/types";
+import { clearRoomSession, getRoomSession } from "@/lib/session-storage";
+import { Loader2, AlertCircle, History, UserPlus } from "lucide-react";
+
+function normalizeRoomInfo(data: unknown, code: string): PublicRoomInfo | null {
+  if (!data || typeof data !== "object") return null;
+  const record = data as Record<string, unknown>;
+  const raw =
+    record.room && typeof record.room === "object"
+      ? (record.room as Record<string, unknown>)
+      : record;
+  if (typeof raw.title !== "string") return null;
+  const roomCode =
+    typeof raw.code === "string" ? raw.code : typeof raw.roomCode === "string" ? raw.roomCode : code;
+  return {
+    code: roomCode,
+    roomCode,
+    title: raw.title,
+    capacity: (typeof raw.capacity === "number" ? raw.capacity : 6) as PublicRoomInfo["capacity"],
+    status: raw.status === "locked" || raw.status === "ended" ? raw.status : "active",
+    participantCount: typeof raw.participantCount === "number" ? raw.participantCount : 0,
+    hasPassword: raw.hasPassword === true,
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+    expiresAt: typeof raw.expiresAt === "string" ? raw.expiresAt : undefined,
+    hostName: typeof raw.hostName === "string" ? raw.hostName : undefined,
+    participants: Array.isArray(raw.participants)
+      ? (raw.participants as PublicRoomInfo["participants"])
+      : undefined,
+  };
+}
 
 export default function JoinRoomPage({
   params,
@@ -17,41 +44,57 @@ export default function JoinRoomPage({
   const router = useRouter();
   const { code } = use(params);
   const [room, setRoom] = useState<PublicRoomInfo | null>(null);
+  const [existingSession, setExistingSession] = useState<ClientSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // If the user already has an active session stored for this room, jump directly to the room
-    const existing = getRoomSession(code);
-    if (existing) {
-      router.push(`/room/${code}`);
-      return;
-    }
+    let cancelled = false;
+    // Never auto-redirect into the room: a stored session may belong to
+    // another tab/person on this browser. Offer an explicit choice instead.
+    setExistingSession(getRoomSession(code));
 
     const fetchRoom = async () => {
       try {
-        const res = await fetch(`/api/rooms/${code}`);
+        const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
         if (!res.ok) {
-          if (res.status === 404) {
-            setError("This Adda does not exist or has expired.");
+          const errorCode = data?.code || data?.error;
+          if (errorCode === "ROOM_NOT_FOUND" || res.status === 404) {
+            setError("This Adda does not exist. Check the link or room code.");
+          } else if (errorCode === "ROOM_ENDED") {
+            setError("This Adda has ended.");
+          } else if (errorCode === "ROOM_EXPIRED") {
+            setError("This Adda has expired.");
           } else {
-            setError("Failed to load room details.");
+            setError("Failed to load room details. Please try again.");
           }
-          setLoading(false);
           return;
         }
-
-        const data = await res.json();
-        setRoom(data.room);
-      } catch (err: any) {
-        setError("Network error loading room.");
+        const normalized = normalizeRoomInfo(data, code);
+        if (!normalized) {
+          setError("Failed to load room details. Please try again.");
+          return;
+        }
+        setRoom(normalized);
+      } catch {
+        if (!cancelled) setError("Network error loading room. Check your connection and retry.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
-    fetchRoom();
-  }, [code, router]);
+    void fetchRoom();
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
+
+  const joinAsNewPerson = () => {
+    clearRoomSession(code);
+    setExistingSession(null);
+  };
 
   return (
     <AnimatedBackground variant="rich" className="min-h-screen text-white flex flex-col">
@@ -61,7 +104,7 @@ export default function JoinRoomPage({
 
       <main className="flex-1 flex items-center justify-center p-4">
         {loading ? (
-          <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-col items-center gap-3" role="status">
             <Loader2 className="w-7 h-7 text-brand animate-spin" />
             <p className="text-sm text-gray-400">Loading room info...</p>
           </div>
@@ -71,13 +114,50 @@ export default function JoinRoomPage({
               <AlertCircle className="w-6 h-6" />
             </div>
             <h2 className="text-lg font-bold text-white mb-2">Room Unavailable</h2>
-            <p className="text-xs text-gray-400 mb-6">{error}</p>
+            <p className="text-xs text-gray-400 mb-6" role="alert">{error}</p>
             <button
               onClick={() => router.push("/")}
               className="px-5 py-2.5 rounded-xl bg-brand hover:bg-cyan-300 text-black font-semibold text-xs"
             >
               Return Home
             </button>
+          </div>
+        ) : existingSession ? (
+          <div
+            className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="existing-session-title"
+          >
+            <h2 id="existing-session-title" className="text-lg font-bold text-white mb-2">
+              You already joined this room
+            </h2>
+            <p className="text-xs text-gray-400 mb-6">
+              This browser has a saved session for{" "}
+              <strong className="text-gray-200">{existingSession.displayName}</strong>
+              {room ? (
+                <>
+                  {" "}in <strong className="text-gray-200">{room.title}</strong>
+                </>
+              ) : null}
+              . Resuming will disconnect any other tab using the same session.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={() => router.push(`/room/${encodeURIComponent(code)}`)}
+                className="w-full px-5 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm flex items-center justify-center gap-2"
+              >
+                <History className="w-4 h-4" />
+                Resume as {existingSession.displayName}
+              </button>
+              <button
+                onClick={joinAsNewPerson}
+                className="w-full px-5 py-3 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 font-semibold text-sm flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-4 h-4" />
+                Join as a new person
+              </button>
+            </div>
           </div>
         ) : room ? (
           <JoinRoomCard room={room} />

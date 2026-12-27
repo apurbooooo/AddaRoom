@@ -3,6 +3,26 @@
 import React from "react";
 import { OverlayChatConfig } from "@/types";
 import { Sliders, X } from "lucide-react";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
+
+export const OVERLAY_CONFIG_KEY = "addaroom-overlay-config";
+
+export function loadOverlayConfig(fallback: OverlayChatConfig): OverlayChatConfig {
+  try {
+    const raw = localStorage.getItem(OVERLAY_CONFIG_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<OverlayChatConfig>;
+    return {
+      enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : fallback.enabled,
+      opacity: typeof parsed.opacity === "number" ? Math.min(1, Math.max(0.3, parsed.opacity)) : fallback.opacity,
+      position: ["top-left", "top-right", "bottom-left", "bottom-right"].includes(parsed.position ?? "") ? (parsed.position as OverlayChatConfig["position"]) : fallback.position,
+      fadeOutSeconds: typeof parsed.fadeOutSeconds === "number" ? Math.min(15, Math.max(3, parsed.fadeOutSeconds)) : fallback.fadeOutSeconds,
+      hideOwnMessages: typeof parsed.hideOwnMessages === "boolean" ? parsed.hideOwnMessages : fallback.hideOwnMessages,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 interface ScreenChatOverlaySettingsProps {
   isOpen: boolean;
@@ -17,14 +37,21 @@ export function ScreenChatOverlaySettings({
   config,
   onChange,
 }: ScreenChatOverlaySettingsProps) {
+  const modal = useModalDialog(isOpen, onClose);
+  const handleChange = (updates: Partial<OverlayChatConfig>) => {
+    const next = { ...config, ...updates };
+    try { localStorage.setItem(OVERLAY_CONFIG_KEY, JSON.stringify(next)); } catch {}
+    onChange(updates);
+  };
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-800 p-5 shadow-2xl text-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150" {...modal.backdropProps}>
+      <div ref={modal.dialogRef} {...modal.dialogProps} aria-label="Screen chat overlay settings" className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-800 p-5 shadow-2xl text-slate-100">
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+          aria-label="Close overlay settings"
+          className="absolute top-4 right-4 min-w-11 min-h-11 grid place-items-center text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -35,18 +62,20 @@ export function ScreenChatOverlaySettings({
           </div>
           <div>
             <h3 className="text-base font-bold text-white">Live Screen Chat Overlay</h3>
-            <p className="text-xs text-slate-400">Customize how messages float over video</p>
+            <p className="text-xs text-slate-300">Customize how messages float over video. Settings are saved on this device.</p>
           </div>
         </div>
 
         {/* Enable / Disable */}
         <div className="flex items-center justify-between py-2 border-b border-slate-800 mb-3">
-          <span className="text-sm font-medium text-slate-200">Enable Overlay</span>
+          <label htmlFor="overlay-enabled" className="text-sm font-medium text-slate-200">Enable Overlay</label>
           <label className="relative inline-flex items-center cursor-pointer">
             <input
+              id="overlay-enabled"
+              data-autofocus
               type="checkbox"
               checked={config.enabled}
-              onChange={(e) => onChange({ enabled: e.target.checked })}
+              onChange={(e) => handleChange({ enabled: e.target.checked })}
               className="sr-only peer"
             />
             <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-violet-600"></div>
@@ -55,9 +84,9 @@ export function ScreenChatOverlaySettings({
 
         {/* Position */}
         <div className="mb-4">
-          <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+          <span className="block text-xs font-semibold text-slate-300 mb-1.5">
             Overlay Position
-          </label>
+          </span>
           <div className="grid grid-cols-2 gap-2 text-xs">
             {(
               [
@@ -70,11 +99,12 @@ export function ScreenChatOverlaySettings({
               <button
                 key={pos}
                 type="button"
-                onClick={() => onChange({ position: pos })}
+                aria-pressed={config.position === pos}
+                onClick={() => handleChange({ position: pos })}
                 className={`py-2 px-3 rounded-xl border text-center font-medium transition-colors ${
                   config.position === pos
                     ? "bg-violet-600/30 border-violet-500 text-violet-200"
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700"
+                    : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
                 }`}
               >
                 {label}
@@ -85,45 +115,48 @@ export function ScreenChatOverlaySettings({
 
         {/* Opacity slider */}
         <div className="mb-4">
-          <div className="flex justify-between text-xs font-semibold text-slate-400 mb-1.5">
-            <span>Bubble Opacity</span>
+          <div className="flex justify-between text-xs font-semibold text-slate-300 mb-1.5">
+            <label htmlFor="overlay-opacity">Bubble Opacity</label>
             <span className="text-violet-400">{Math.round(config.opacity * 100)}%</span>
           </div>
           <input
+            id="overlay-opacity"
             type="range"
             min="0.3"
             max="1.0"
             step="0.05"
             value={config.opacity}
-            onChange={(e) => onChange({ opacity: parseFloat(e.target.value) })}
+            onChange={(e) => handleChange({ opacity: parseFloat(e.target.value) })}
             className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-violet-500"
           />
         </div>
 
         {/* Fade-out duration */}
         <div className="mb-4">
-          <div className="flex justify-between text-xs font-semibold text-slate-400 mb-1.5">
-            <span>Fade-out Duration</span>
+          <div className="flex justify-between text-xs font-semibold text-slate-300 mb-1.5">
+            <label htmlFor="overlay-fade">Fade-out Duration</label>
             <span className="text-violet-400">{config.fadeOutSeconds}s</span>
           </div>
           <input
+            id="overlay-fade"
             type="range"
             min="3"
             max="15"
             step="1"
             value={config.fadeOutSeconds}
-            onChange={(e) => onChange({ fadeOutSeconds: parseInt(e.target.value, 10) })}
+            onChange={(e) => handleChange({ fadeOutSeconds: parseInt(e.target.value, 10) })}
             className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-violet-500"
           />
         </div>
 
         {/* Hide own messages */}
         <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-          <span className="text-xs font-medium text-slate-300">Hide my own messages</span>
+          <label htmlFor="overlay-hide-own" className="text-xs font-medium text-slate-200">Hide my own messages</label>
           <input
+            id="overlay-hide-own"
             type="checkbox"
             checked={config.hideOwnMessages}
-            onChange={(e) => onChange({ hideOwnMessages: e.target.checked })}
+            onChange={(e) => handleChange({ hideOwnMessages: e.target.checked })}
             className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-violet-600 focus:ring-violet-500 cursor-pointer"
           />
         </div>

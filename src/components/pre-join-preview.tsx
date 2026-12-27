@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, Mic, MicOff, ChevronDown, AlertCircle, Loader2 } from "lucide-react";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId } from "@/lib/avatar-catalog";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 interface PreJoinPreviewProps {
   displayName: string;
@@ -12,288 +13,368 @@ interface PreJoinPreviewProps {
   onCancel?: () => void;
 }
 
-type MediaRequestResult = { value: MediaStream | null; error?: unknown };
+export interface DevicePrefs {
+  micId?: string;
+  cameraId?: string;
+  speakerId?: string;
+}
+
+export const DEVICE_PREFS_KEY = "addaroom-device-prefs";
+
+function readDevicePrefs(): DevicePrefs {
+  try {
+    const raw = localStorage.getItem(DEVICE_PREFS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as DevicePrefs) : {};
+    return {
+      micId: typeof parsed.micId === "string" ? parsed.micId : undefined,
+      cameraId: typeof parsed.cameraId === "string" ? parsed.cameraId : undefined,
+      speakerId: typeof parsed.speakerId === "string" ? parsed.speakerId : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeDevicePrefs(prefs: DevicePrefs) {
+  try {
+    localStorage.setItem(DEVICE_PREFS_KEY, JSON.stringify(prefs));
+  } catch {}
+}
 
 export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: PreJoinPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const streamGenerationRef = useRef(0);
+  const videoStreamRef = useRef<MediaStream | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const generationRef = useRef({ camera: 0, mic: 0 });
+  const joinedRef = useRef(false);
 
-  const [cameraEnabled, setCameraEnabled] = useState(true);
-  const [micEnabled, setMicEnabled] = useState(true);
+  // Privacy first: both devices start OFF and no permission is requested
+  // until the user explicitly toggles one on.
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [pending, setPending] = useState<{ camera: boolean; mic: boolean }>({ camera: false, mic: false });
   const [micLevel, setMicLevel] = useState(0);
   const [permissionError, setPermissionError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
-  const [selectedCamera, setSelectedCamera] = useState<string>("");
-  const [selectedMic, setSelectedMic] = useState<string>("");
+  const [speakers, setSpeakers] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCamera, setSelectedCamera] = useState<string>(() => readDevicePrefs().cameraId ?? "");
+  const [selectedMic, setSelectedMic] = useState<string>(() => readDevicePrefs().micId ?? "");
+  const [selectedSpeaker, setSelectedSpeaker] = useState<string>(() => readDevicePrefs().speakerId ?? "");
 
-  const stopStream = () => {
-    streamGenerationRef.current += 1;
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
+  const refreshDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setCameras(devices.filter((d) => d.kind === "videoinput"));
+      setMics(devices.filter((d) => d.kind === "audioinput"));
+      setSpeakers(devices.filter((d) => d.kind === "audiooutput"));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    // Enumerating does not prompt for permission; labels may stay blank
+    // until the user enables a device.
+    void refreshDevices();
+    const onDeviceChange = () => void refreshDevices();
+    navigator.mediaDevices?.addEventListener?.("devicechange", onDeviceChange);
+    return () => navigator.mediaDevices?.removeEventListener?.("devicechange", onDeviceChange);
+  }, [refreshDevices]);
+
+  const persistPrefs = useCallback((next: Partial<DevicePrefs>) => {
+    writeDevicePrefs({ ...readDevicePrefs(), ...next });
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    generationRef.current.camera += 1;
+    videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+    videoStreamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraEnabled(false);
+  }, []);
+
+  const stopMic = useCallback(() => {
+    generationRef.current.mic += 1;
+    audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+    audioStreamRef.current = null;
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    animFrameRef.current = null;
+    audioContextRef.current?.close().catch(() => {});
+    audioContextRef.current = null;
+    setMicLevel(0);
+    setMicEnabled(false);
+  }, []);
+
+  const stopAll = useCallback(() => {
+    stopCamera();
+    stopMic();
+  }, [stopCamera, stopMic]);
+
+  useEffect(() => stopAll, [stopAll]);
+
+  const handleCancel = useCallback(() => {
+    stopAll();
+    onCancel?.();
+  }, [stopAll, onCancel]);
+
+  const modal = useModalDialog(true, handleCancel);
+
+  const describeError = (kind: "camera" | "microphone", err: any) =>
+    err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+      ? `${kind === "camera" ? "Camera" : "Microphone"} permission was denied. Enable access in browser settings, or join without it.`
+      : err?.name === "NotFoundError" || err?.name === "OverconstrainedError"
+        ? `The selected ${kind} is unavailable. Choose another device or join without it.`
+        : `Your ${kind} could not start. You can still join and retry from the room controls.`;
+
+  const startCamera = async (deviceId: string) => {
+    const generation = ++generationRef.current.camera;
+    setPending((p) => ({ ...p, camera: true }));
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" },
+        audio: false,
+      });
+      if (generation !== generationRef.current.camera) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+      videoStreamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setCameraEnabled(true);
+      setPermissionError(null);
+      void refreshDevices();
+    } catch (err: any) {
+      if (generation === generationRef.current.camera) {
+        setCameraEnabled(false);
+        setPermissionError(describeError("camera", err));
+      }
+    } finally {
+      if (generation === generationRef.current.camera) setPending((p) => ({ ...p, camera: false }));
     }
   };
 
-  const startStream = async (cam: boolean, mic: boolean, cameraId?: string, micId?: string) => {
-    stopStream();
-    const generation = ++streamGenerationRef.current;
+  const startMic = async (deviceId: string) => {
+    const generation = ++generationRef.current.mic;
+    setPending((p) => ({ ...p, mic: true }));
     try {
-      const [videoResult, audioResult]: [MediaRequestResult, MediaRequestResult] = await Promise.all([
-        cam ? navigator.mediaDevices.getUserMedia({ video: cameraId ? { deviceId: { exact: cameraId } } : { facingMode: "user" }, audio: false }).then((value): MediaRequestResult => ({ value })).catch((error): MediaRequestResult => ({ value: null, error })) : Promise.resolve({ value: null }),
-        mic ? navigator.mediaDevices.getUserMedia({ video: false, audio: micId ? { deviceId: { exact: micId } } : { noiseSuppression: true, echoCancellation: true, autoGainControl: true } }).then((value): MediaRequestResult => ({ value })).catch((error): MediaRequestResult => ({ value: null, error })) : Promise.resolve({ value: null }),
-      ]);
-      if (generation !== streamGenerationRef.current) {
-        videoResult.value?.getTracks().forEach((track) => track.stop());
-        audioResult.value?.getTracks().forEach((track) => track.stop());
+      const audio = { noiseSuppression: true, echoCancellation: true, autoGainControl: true };
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: false,
+        audio: deviceId ? { deviceId: { exact: deviceId }, ...audio } : audio,
+      });
+      if (generation !== generationRef.current.mic) {
+        stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      const tracks = [
-        ...(videoResult.value?.getVideoTracks() ?? []),
-        ...(audioResult.value?.getAudioTracks() ?? []),
-      ];
-      const stream = new MediaStream(tracks);
-      streamRef.current = stream;
-
-      if (videoRef.current && cam) {
-        videoRef.current.srcObject = stream;
-      } else if (videoRef.current) {
-        videoRef.current.srcObject = null;
-      }
-
-      const cameraReady = stream.getVideoTracks().length > 0;
-      const micReady = stream.getAudioTracks().length > 0;
-      setCameraEnabled(cameraReady);
-      setMicEnabled(micReady);
-
-      // Mic level meter
-      const audioTracks = stream.getAudioTracks();
-      if (mic && audioTracks.length > 0) {
+      audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+      audioStreamRef.current = stream;
+      setMicEnabled(true);
+      setPermissionError(null);
+      void refreshDevices();
+      try {
         const ctx = new AudioContext();
         audioContextRef.current = ctx;
         await ctx.resume().catch(() => {});
-        const source = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
-        source.connect(analyser);
-        analyserRef.current = analyser;
-
+        ctx.createMediaStreamSource(stream).connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
         const tick = () => {
+          if (generation !== generationRef.current.mic) return;
           analyser.getByteFrequencyData(data);
           const avg = data.reduce((a, b) => a + b, 0) / data.length;
           setMicLevel(Math.min(100, (avg / 128) * 100));
           animFrameRef.current = requestAnimationFrame(tick);
         };
         tick();
-      }
-
-      // Enumerate devices after permission granted
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      setCameras(devices.filter((d) => d.kind === "videoinput"));
-      setMics(devices.filter((d) => d.kind === "audioinput"));
-      const errors = [videoResult.error, audioResult.error].filter(Boolean);
-      if (!errors.length) setPermissionError(null);
-      else if (errors.some((err: any) => err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError")) {
-        setPermissionError("Camera or microphone permission was denied. Enable access in browser settings, or continue with the available device.");
-      } else if (errors.some((err: any) => err?.name === "NotFoundError" || err?.name === "OverconstrainedError")) {
-        setPermissionError("A selected camera or microphone is unavailable. Choose another device or continue with the available device.");
-      } else {
-        setPermissionError("A media device could not start. You can still continue and retry from the room controls.");
-      }
+      } catch {}
     } catch (err: any) {
-      console.warn("Pre-join media preview failed:", err);
-      setPermissionError("Could not access camera or microphone. You can still join without media.");
-      setCameraEnabled(false);
-      setMicEnabled(false);
+      if (generation === generationRef.current.mic) {
+        setMicEnabled(false);
+        setPermissionError(describeError("microphone", err));
+      }
     } finally {
-      if (generation === streamGenerationRef.current) setLoading(false);
+      if (generation === generationRef.current.mic) setPending((p) => ({ ...p, mic: false }));
     }
   };
 
-  useEffect(() => {
-    startStream(cameraEnabled, micEnabled, selectedCamera, selectedMic);
-    return stopStream;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+  // Toggling one device never restarts the other.
   const handleToggleCamera = () => {
-    const next = !cameraEnabled;
-    setCameraEnabled(next);
-    startStream(next, micEnabled, selectedCamera, selectedMic);
+    if (pending.camera) return;
+    if (cameraEnabled) stopCamera();
+    else void startCamera(selectedCamera);
   };
-
   const handleToggleMic = () => {
-    const next = !micEnabled;
-    setMicEnabled(next);
-    startStream(cameraEnabled, next, selectedCamera, selectedMic);
+    if (pending.mic) return;
+    if (micEnabled) stopMic();
+    else void startMic(selectedMic);
   };
 
   const handleCameraChange = (deviceId: string) => {
     setSelectedCamera(deviceId);
-    startStream(cameraEnabled, micEnabled, deviceId, selectedMic);
+    persistPrefs({ cameraId: deviceId || undefined });
+    if (cameraEnabled) void startCamera(deviceId);
   };
-
   const handleMicChange = (deviceId: string) => {
     setSelectedMic(deviceId);
-    startStream(cameraEnabled, micEnabled, selectedCamera, deviceId);
+    persistPrefs({ micId: deviceId || undefined });
+    if (micEnabled) void startMic(deviceId);
+  };
+  const handleSpeakerChange = (deviceId: string) => {
+    setSelectedSpeaker(deviceId);
+    persistPrefs({ speakerId: deviceId || undefined });
   };
 
   const handleJoin = () => {
-    stopStream();
-    onJoin(cameraEnabled, micEnabled);
+    if (joinedRef.current) return;
+    joinedRef.current = true;
+    persistPrefs({
+      cameraId: selectedCamera || undefined,
+      micId: selectedMic || undefined,
+      speakerId: selectedSpeaker || undefined,
+    });
+    const cam = cameraEnabled;
+    const mic = micEnabled;
+    stopAll();
+    onJoin(cam, mic);
   };
 
+  const deviceSelect = (
+    id: string,
+    label: string,
+    value: string,
+    devices: MediaDeviceInfo[],
+    fallbackLabel: string,
+    onChange: (deviceId: string) => void,
+  ) =>
+    devices.length > 0 ? (
+      <div>
+        <label htmlFor={id} className="block text-xs text-gray-300 mb-1">{label}</label>
+        <div className="relative">
+          <select
+            id={id}
+            value={devices.some((d) => d.deviceId === value) ? value : ""}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full appearance-none px-3 py-2 rounded-xl bg-black border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand pr-8"
+          >
+            <option value="">System default</option>
+            {devices.filter((d) => d.deviceId).map((d, i) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label || `${fallbackLabel} ${i + 1}`}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-300 pointer-events-none" />
+        </div>
+      </div>
+    ) : null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm">
-      <div className="w-full max-w-lg bg-[#111111] border border-[#2a2a2a] rounded-2xl overflow-hidden shadow-2xl">
-        {/* Header */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm" {...modal.backdropProps}>
+      <div
+        ref={modal.dialogRef}
+        {...modal.dialogProps}
+        aria-label={`Join ${roomTitle}`}
+        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto bg-[#111111] border border-[#2a2a2a] rounded-2xl shadow-2xl"
+      >
         <div className="p-4 border-b border-[#2a2a2a]">
-          <p className="text-xs text-gray-400">Joining</p>
-          <h2 className="text-lg font-bold text-white">{roomTitle}</h2>
+          <p className="text-xs text-gray-300">Joining</p>
+          <h2 className="text-lg font-bold text-white break-words">{roomTitle}</h2>
+          <p className="mt-1 text-xs text-gray-300">
+            Camera and microphone start off. Turn on only what you want to share — your browser will ask permission then.
+          </p>
         </div>
 
-        {/* Camera Preview */}
         <div className="relative bg-black aspect-video flex items-center justify-center">
-          {loading && (
-            <div className="flex flex-col items-center gap-2 text-gray-400">
-              <Loader2 className="w-8 h-8 animate-spin" />
-              <span className="text-xs">Accessing camera…</span>
-            </div>
-          )}
           <video
             ref={videoRef}
             autoPlay
             muted
             playsInline
-            className={`w-full h-full object-cover ${!cameraEnabled || loading ? "hidden" : ""}`}
+            aria-label="Camera preview"
+            className={`w-full h-full object-cover -scale-x-100 ${cameraEnabled ? "" : "hidden"}`}
           />
-          {!cameraEnabled && !loading && (
+          {!cameraEnabled && (
             <div className="flex flex-col items-center gap-2.5">
               <AvatarPortrait avatarId={getSavedAvatarId() || DEFAULT_AVATAR_ID} size={64} className="border border-white/10 shadow-lg" />
-              <span className="text-xs text-gray-400">Camera off</span>
+              <span className="text-xs text-gray-300">{pending.camera ? "Starting camera…" : "Camera off"}</span>
             </div>
           )}
-          {/* Name tag overlay */}
-          <div className="absolute bottom-3 left-3 px-2.5 py-1.5 rounded-lg bg-black/80 backdrop-blur-sm text-white text-sm font-semibold flex items-center gap-2 border border-white/10">
+          <div className="absolute bottom-3 left-3 px-2.5 py-1.5 rounded-lg bg-black/80 backdrop-blur-sm text-white text-sm font-semibold flex items-center gap-2 border border-white/10 max-w-[calc(100%-1.5rem)]">
             <AvatarPortrait avatarId={getSavedAvatarId() || DEFAULT_AVATAR_ID} size={20} />
-            <span>{displayName}</span>
+            <span className="truncate" title={displayName}>{displayName}</span>
           </div>
         </div>
 
-        {/* Permission error */}
         {permissionError && (
-          <div className="mx-4 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-start gap-2">
+          <div role="alert" className="mx-4 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-xs flex items-start gap-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>{permissionError}</span>
           </div>
         )}
 
-        {/* Controls */}
         <div className="p-4 space-y-4">
-          {/* Media toggles */}
           <div className="flex items-center gap-3">
             <button
+              type="button"
+              data-autofocus
+              aria-pressed={cameraEnabled}
+              aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
+              disabled={pending.camera}
               onClick={handleToggleCamera}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold transition-colors min-h-[44px] ${
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold transition-colors min-h-[44px] disabled:opacity-60 ${
                 cameraEnabled
                   ? "bg-brand/20 border border-brand text-brand"
-                  : "bg-[#1a1a1a] border border-[#2a2a2a] text-gray-400"
+                  : "bg-[#1a1a1a] border border-[#2a2a2a] text-gray-200"
               }`}
             >
-              {cameraEnabled ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+              {pending.camera ? <Loader2 className="w-4 h-4 animate-spin" /> : cameraEnabled ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
               {cameraEnabled ? "Camera On" : "Camera Off"}
             </button>
             <button
+              type="button"
+              aria-pressed={micEnabled}
+              aria-label={micEnabled ? "Turn microphone off" : "Turn microphone on"}
+              disabled={pending.mic}
               onClick={handleToggleMic}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold transition-colors min-h-[44px] ${
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold transition-colors min-h-[44px] disabled:opacity-60 ${
                 micEnabled
                   ? "bg-brand/20 border border-brand text-brand"
-                  : "bg-[#1a1a1a] border border-[#2a2a2a] text-gray-400"
+                  : "bg-[#1a1a1a] border border-[#2a2a2a] text-gray-200"
               }`}
             >
-              {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              {pending.mic ? <Loader2 className="w-4 h-4 animate-spin" /> : micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
               {micEnabled ? "Mic On" : "Mic Off"}
             </button>
           </div>
 
-          {/* Mic level meter */}
           {micEnabled && (
             <div className="flex items-center gap-2">
-              <Mic className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-              <div className="flex-1 h-1.5 bg-[#2a2a2a] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-brand rounded-full transition-all duration-75"
-                  style={{ width: `${micLevel}%` }}
-                />
+              <Mic className="w-3.5 h-3.5 text-gray-300 flex-shrink-0" />
+              <div className="flex-1 h-1.5 bg-[#2a2a2a] rounded-full overflow-hidden" role="meter" aria-label="Microphone level" aria-valuenow={Math.round(micLevel)} aria-valuemin={0} aria-valuemax={100}>
+                <div className="h-full bg-brand rounded-full transition-all duration-75" style={{ width: `${micLevel}%` }} />
               </div>
             </div>
           )}
 
-          {/* Device selectors */}
-          {cameras.length > 1 && (
-            <div>
-              <label className="block text-xs text-gray-400 mb-1">Camera</label>
-              <div className="relative">
-                <select
-                  value={selectedCamera}
-                  onChange={(e) => handleCameraChange(e.target.value)}
-                  className="w-full appearance-none px-3 py-2 rounded-xl bg-black border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand pr-8"
-                >
-                  {cameras.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Camera ${d.deviceId.slice(0, 8)}`}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
-              </div>
-            </div>
-          )}
-          {mics.length > 1 && (
-            <div>
-              <label className="block text-xs text-gray-400 mb-1">Microphone</label>
-              <div className="relative">
-                <select
-                  value={selectedMic}
-                  onChange={(e) => handleMicChange(e.target.value)}
-                  className="w-full appearance-none px-3 py-2 rounded-xl bg-black border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand pr-8"
-                >
-                  {mics.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Mic ${d.deviceId.slice(0, 8)}`}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
-              </div>
-            </div>
-          )}
+          {deviceSelect("prejoin-camera", "Camera", selectedCamera, cameras, "Camera", handleCameraChange)}
+          {deviceSelect("prejoin-mic", "Microphone", selectedMic, mics, "Microphone", handleMicChange)}
+          {deviceSelect("prejoin-speaker", "Speaker (applies in the room)", selectedSpeaker, speakers, "Speaker", handleSpeakerChange)}
 
-          {/* Action buttons */}
           <div className="flex gap-3 pt-1">
             {onCancel && (
               <button
-                onClick={() => { stopStream(); onCancel(); }}
-                className="px-4 py-3 rounded-xl bg-[#1a1a1a] text-gray-300 text-sm hover:bg-[#2a2a2a] transition-colors min-h-[44px]"
+                type="button"
+                onClick={handleCancel}
+                className="px-4 py-3 rounded-xl bg-[#1a1a1a] text-gray-200 text-sm hover:bg-[#2a2a2a] transition-colors min-h-[44px]"
               >
                 Cancel
               </button>
             )}
             <button
+              type="button"
               onClick={handleJoin}
               className="flex-1 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all min-h-[44px]"
             >

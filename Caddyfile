@@ -1,27 +1,29 @@
 {
-  email {$ACME_EMAIL:admin@example.com}
+	email {$ACME_EMAIL:admin@example.com}
 }
 
+# Set DOMAIN_NAME in .env to your real domain for production (automatic
+# HTTPS via ACME). The localhost fallback is only for local testing and
+# uses Caddy's internal CA.
 {$DOMAIN_NAME:localhost} {
-  # Reverse proxy LiveKit WebSocket and RTC signal traffic
-  handle /livekit/* {
-    uri strip_prefix /livekit
-    reverse_proxy livekit:7880
-  }
+	# Reverse proxy LiveKit WebSocket/signaling traffic.
+	# Browsers connect to wss://<DOMAIN_NAME>/livekit (see docker-compose.yml).
+	handle /livekit/* {
+		uri strip_prefix /livekit
+		reverse_proxy livekit:7880
+	}
 
-  # Reverse proxy Next.js Application
-  handle {
-    reverse_proxy app:3000 {
-      header_up X-Real-IP {remote_host}
-    }
-  }
+	# Reverse proxy the Next.js application.
+	handle {
+		reverse_proxy app:3000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
 
-  # Security headers
-  header {
-    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-    X-Content-Type-Options "nosniff"
-    X-Frame-Options "DENY"
-    Referrer-Policy "strict-origin-when-cross-origin"
-  }
+	# The app itself sends CSP, X-Frame-Options, Permissions-Policy, HSTS,
+	# etc. (next.config.mjs) — do not duplicate them here or browsers will
+	# receive conflicting duplicate headers. Only strip the Server banner.
+	header {
+		-Server
+	}
 }
-

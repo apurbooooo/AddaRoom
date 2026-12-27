@@ -1,49 +1,45 @@
-import { NextResponse } from "next/server";
-import { roomStore } from "@/server/db";
+import { roomStore, RoomEndedError } from "@/server/db";
 import { lockRoomSchema } from "@/lib/validations";
+import {
+  json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
+  authenticateParticipant, validationError, internalError,
+} from "@/server/api-helpers";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    const limited = await rateLimitGuard(req, "room-mutate");
+    if (limited) return limited;
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = lockRoomSchema.safeParse(parsedBody.body);
+    if (!parsed.success) return validationError("Invalid request data");
+
     const { code } = await params;
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
+    const resolved = await resolveRoom(code);
+    if ("response" in resolved) return resolved.response;
+    const { room } = resolved;
 
-    const parsed = lockRoomSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid request data" }, { status: 400 });
-    }
-
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-
-    const { participantId, sessionSecret, locked } = parsed.data;
-    const participant = await roomStore.verifyParticipantSession(room.id, participantId, sessionSecret);
-    if (!participant || participant.role !== "host") {
-      return NextResponse.json(
-        { error: "Forbidden: Only the room host can lock or unlock the room" },
-        { status: 403 }
-      );
-    }
-
-    const updated = await roomStore.updateRoomLock(room.id, locked);
-
-    return NextResponse.json({
-      success: true,
-      status: updated.status,
-      message: locked ? "Room locked" : "Room unlocked",
+    const auth = await authenticateParticipant(room, parsed.data.participantId, parsed.data.sessionSecret, {
+      hostOnly: true,
+      hostMessage: "Only the room host can lock or unlock the room",
     });
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/lock] Error toggling room lock:", error?.message || error, error?.stack);
-    return NextResponse.json({ error: "Failed to update room lock" }, { status: 500 });
+    if ("response" in auth) return auth.response;
+
+    try {
+      const updated = await roomStore.updateRoomLock(room.id, parsed.data.locked);
+      return json({
+        success: true,
+        status: updated.status,
+        message: parsed.data.locked ? "Room locked" : "Room unlocked",
+      });
+    } catch (err) {
+      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      throw err;
+    }
+  } catch (error) {
+    return internalError("/api/rooms/[code]/lock", error, "Failed to update room lock");
   }
 }
-

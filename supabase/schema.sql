@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS "participants" (
 	"is_muted_by_host" boolean DEFAULT false NOT NULL
 );
 
--- 3. Room Sessions Table
+-- 3. Room Sessions Table (DEPRECATED: unused by the app; kept for
+-- compatibility, rows cascade away with their room/participant)
 CREATE TABLE IF NOT EXISTS "room_sessions" (
 	"id" varchar(64) PRIMARY KEY NOT NULL,
 	"room_id" varchar(64) NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
@@ -61,7 +62,7 @@ CREATE INDEX IF NOT EXISTS "rate_limit_window_idx" ON "rate_limit_buckets"("wind
 -- Persistent AddaRoom media queue. Video bytes are never stored here.
 CREATE TABLE IF NOT EXISTS "media_queue_items" (
   "id" varchar(64) PRIMARY KEY NOT NULL,
-  "room_code" varchar(32) NOT NULL,
+  "room_code" varchar(32) NOT NULL REFERENCES "rooms"("room_code") ON DELETE CASCADE,
   "source_type" varchar(16) NOT NULL CHECK ("source_type" IN ('youtube', 'direct')),
   "source_url" varchar(2048) NOT NULL,
   "title" varchar(200) NOT NULL,
@@ -73,8 +74,8 @@ CREATE TABLE IF NOT EXISTS "media_queue_items" (
 CREATE INDEX IF NOT EXISTS "media_queue_room_position_idx" ON "media_queue_items"("room_code", "position");
 CREATE UNIQUE INDEX IF NOT EXISTS "media_queue_room_item_idx" ON "media_queue_items"("room_code", "id");
 CREATE TABLE IF NOT EXISTS "media_playback_states" (
-  "room_code" varchar(32) PRIMARY KEY NOT NULL,
-  "current_item_id" varchar(64),
+  "room_code" varchar(32) PRIMARY KEY NOT NULL REFERENCES "rooms"("room_code") ON DELETE CASCADE,
+  "current_item_id" varchar(64) REFERENCES "media_queue_items"("id") ON DELETE SET NULL,
   "playback_state" varchar(16) DEFAULT 'paused' NOT NULL,
   "position_seconds" double precision DEFAULT 0 NOT NULL,
   "playback_started_at" timestamptz,
@@ -84,3 +85,43 @@ CREATE TABLE IF NOT EXISTS "media_playback_states" (
   "updated_at" timestamptz DEFAULT now() NOT NULL
 );
 CREATE INDEX IF NOT EXISTS "media_playback_current_idx" ON "media_playback_states"("current_item_id");
+
+-- Expiry/active-participant indexes (cleanup + join checks)
+CREATE INDEX IF NOT EXISTS "rooms_expires_at_idx" ON "rooms"("expires_at");
+CREATE INDEX IF NOT EXISTS "participants_room_active_idx" ON "participants"("room_id", "left_at");
+
+-- For databases created before the media-queue FKs existed: remove orphans,
+-- then add the constraints if missing. (No-ops on a fresh install above.)
+DELETE FROM "media_queue_items" WHERE "room_code" NOT IN (SELECT "room_code" FROM "rooms");
+DELETE FROM "media_playback_states" WHERE "room_code" NOT IN (SELECT "room_code" FROM "rooms");
+UPDATE "media_playback_states" SET "current_item_id" = NULL
+WHERE "current_item_id" IS NOT NULL
+  AND "current_item_id" NOT IN (SELECT "id" FROM "media_queue_items");
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_queue_items_room_code_rooms_room_code_fk') THEN
+    ALTER TABLE "media_queue_items"
+      ADD CONSTRAINT "media_queue_items_room_code_rooms_room_code_fk"
+      FOREIGN KEY ("room_code") REFERENCES "rooms"("room_code") ON DELETE CASCADE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_playback_states_room_code_rooms_room_code_fk') THEN
+    ALTER TABLE "media_playback_states"
+      ADD CONSTRAINT "media_playback_states_room_code_rooms_room_code_fk"
+      FOREIGN KEY ("room_code") REFERENCES "rooms"("room_code") ON DELETE CASCADE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'media_playback_states_current_item_id_media_queue_items_id_fk') THEN
+    ALTER TABLE "media_playback_states"
+      ADD CONSTRAINT "media_playback_states_current_item_id_media_queue_items_id_fk"
+      FOREIGN KEY ("current_item_id") REFERENCES "media_queue_items"("id") ON DELETE SET NULL;
+  END IF;
+END $$;
+
+-- Row Level Security: enabled with NO policies = deny anon/authenticated
+-- (PostgREST) access entirely. The app connects as the database owner /
+-- service role, which bypasses RLS, so this is pure defense in depth if an
+-- anon key is ever exposed.
+ALTER TABLE "rooms" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "participants" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "room_sessions" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "rate_limit_buckets" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "media_queue_items" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "media_playback_states" ENABLE ROW LEVEL SECURITY;

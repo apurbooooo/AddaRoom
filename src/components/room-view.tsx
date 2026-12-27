@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   Room,
@@ -28,12 +28,26 @@ import { useMediaQueue } from "@/hooks/use-media-queue";
 import { useAudioPlayback } from "@/hooks/use-audio-playback";
 import { useNoiseFilter } from "@/hooks/use-noise-filter";
 import { useFullscreen } from "@/hooks/use-fullscreen";
-import { ClientSession, PublicParticipant, ScreenShareQualityMode } from "@/types";
+import { useDeviceList } from "@/hooks/use-device-list";
+import { readDevicePrefs, writeDevicePrefs } from "@/hooks/use-device-prefs";
+import { ScreenChatOverlay } from "@/components/chat/screen-chat-overlay";
+import { ScreenChatOverlaySettings } from "@/components/chat/screen-chat-overlay-settings";
+import {
+  ClientSession,
+  HostCommandPacket,
+  OverlayChatConfig,
+  PublicParticipant,
+  ScreenShareQualityMode,
+} from "@/types";
 import { getScreenShareOptions } from "@/lib/media-constraints";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
-import { createRoomConnectionAttempt } from "@/lib/room-connection-lifecycle";
-import { clearRoomSession } from "@/lib/session-storage";
+import {
+  createRoomConnectionAttempt,
+  describeDisconnectReason,
+  isDuplicateIdentityReason,
+} from "@/lib/room-connection-lifecycle";
+import { clearRoomSession, saveRoomSession } from "@/lib/session-storage";
 import { soundManager } from "@/lib/sound-effects";
 import { selectIncomingMessages } from "@/lib/chat-notifications";
 import { RoomNotificationToast, RoomNotification } from "@/components/room/room-notification-toast";
@@ -45,11 +59,14 @@ import {
   X,
   Volume2,
   RefreshCw,
-  FlipHorizontal,
   ListVideo,
-  PanelLeft,
-  MessageSquare,
   Crown,
+  Lock,
+  KeyRound,
+  Link2,
+  Wifi,
+  Settings2,
+  CheckCircle2,
 } from "lucide-react";
 
 interface RoomViewProps {
@@ -58,6 +75,158 @@ interface RoomViewProps {
   livekitToken: string;
   livekitUrl: string;
   initialMedia?: { cameraEnabled: boolean; micEnabled: boolean };
+  roomCreatedAt?: string;
+}
+
+interface RoomToast {
+  id: string;
+  kind: "success" | "error" | "info";
+  text: string;
+}
+
+type ExitKind = "kicked" | "ended" | "duplicate";
+
+const OVERLAY_CONFIG_KEY = "addaroom-overlay-config";
+const DEFAULT_OVERLAY_CONFIG: OverlayChatConfig = {
+  enabled: true,
+  opacity: 0.85,
+  position: "bottom-left",
+  fadeOutSeconds: 8,
+  hideOwnMessages: false,
+};
+
+function loadOverlayConfig(): OverlayChatConfig {
+  if (typeof window === "undefined") return DEFAULT_OVERLAY_CONFIG;
+  try {
+    const raw = localStorage.getItem(OVERLAY_CONFIG_KEY);
+    if (!raw) return DEFAULT_OVERLAY_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<OverlayChatConfig>;
+    return {
+      enabled: parsed.enabled !== false,
+      opacity:
+        typeof parsed.opacity === "number"
+          ? Math.min(1, Math.max(0.2, parsed.opacity))
+          : DEFAULT_OVERLAY_CONFIG.opacity,
+      position: ["bottom-left", "bottom-right", "top-left", "top-right"].includes(
+        parsed.position as string,
+      )
+        ? (parsed.position as OverlayChatConfig["position"])
+        : DEFAULT_OVERLAY_CONFIG.position,
+      fadeOutSeconds:
+        typeof parsed.fadeOutSeconds === "number"
+          ? Math.min(15, Math.max(3, parsed.fadeOutSeconds))
+          : DEFAULT_OVERLAY_CONFIG.fadeOutSeconds,
+      hideOwnMessages: parsed.hideOwnMessages === true,
+    };
+  } catch {
+    return DEFAULT_OVERLAY_CONFIG;
+  }
+}
+
+function parseParticipantMetadata(participant?: Participant | null): {
+  avatar?: string;
+  isHost?: boolean;
+} {
+  try {
+    const parsed = JSON.parse(participant?.metadata || "{}") as Record<string, unknown>;
+    return {
+      avatar: typeof parsed.avatar === "string" ? parsed.avatar : undefined,
+      isHost: parsed.isHost === true,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** Stops every local track so mic/camera/screen lights go off immediately. */
+function stopLocalTracks(room: Room | null) {
+  if (!room) return;
+  try {
+    room.localParticipant.trackPublications.forEach((publication) => {
+      try {
+        publication.track?.stop();
+      } catch {}
+    });
+  } catch {}
+}
+
+/**
+ * Owns the mic-level monitor state so level updates re-render only the
+ * control bar subtree, never the whole RoomView tree.
+ */
+function RoomControlBarWithMicLevel({
+  track,
+  ...props
+}: { track?: LocalAudioTrack | null } & Omit<
+  React.ComponentProps<typeof RoomControlBar>,
+  "micLevel" | "microphoneDevices"
+>) {
+  const { level, devices } = useMicrophoneMonitor(track);
+  return <RoomControlBar {...props} micLevel={level} microphoneDevices={devices} />;
+}
+
+/** Isolated 1s timer for the host dialog quota display. */
+function HostControlsDialogWithTimer({
+  roomCreatedAtMs,
+  ...props
+}: { roomCreatedAtMs: number } & Omit<
+  React.ComponentProps<typeof HostControlsDialog>,
+  "sessionDurationSeconds"
+>) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!props.isOpen) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [props.isOpen]);
+  const sessionDurationSeconds = Math.max(0, Math.floor((now - roomCreatedAtMs) / 1000));
+  return <HostControlsDialog {...props} sessionDurationSeconds={sessionDurationSeconds} />;
+}
+
+/** Isolated free-tier usage banner; ticks without re-rendering RoomView. */
+function UsageWarningBanner({
+  roomCreatedAtMs,
+  participantCount,
+}: {
+  roomCreatedAtMs: number;
+  participantCount: number;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const elapsedSeconds = Math.max(0, Math.floor((now - roomCreatedAtMs) / 1000));
+  if (dismissed || elapsedSeconds < 5400) return null;
+  return (
+    <div
+      className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-200 z-30"
+      role="alert"
+    >
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+        <span>
+          <strong>Free-Tier Usage Advisory:</strong> This room has been active for{" "}
+          {Math.floor(elapsedSeconds / 60)} minutes (~
+          {((elapsedSeconds / 3600) * Math.max(1, participantCount)).toFixed(2)} part-hrs).
+          Free cloud accounts include ~100 participant-hours/month.
+        </span>
+      </div>
+      <button
+        onClick={() => setDismissed(true)}
+        className="p-1 text-amber-300 hover:text-white rounded hover:bg-amber-500/20"
+        aria-label="Dismiss usage notice"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function formatStat(value: number | null | undefined, unit: string): string {
+  return value === null || value === undefined ? "—" : `${value} ${unit}`;
 }
 
 type RoomConnectionStage = "preparing" | "connecting" | "connected" | "reconnecting" | "failed";
@@ -75,7 +244,9 @@ export function RoomView({
   livekitToken,
   livekitUrl,
   initialMedia,
+  roomCreatedAt,
 }: RoomViewProps) {
+  const encodedRoomCode = encodeURIComponent(roomCode);
   const router = useRouter();
   const [session, setSession] = useState<ClientSession>(initialSession);
   const [room, setRoom] = useState<Room | null>(null);
@@ -86,15 +257,52 @@ export function RoomView({
   const [connectionRetry, setConnectionRetry] = useState(0);
   const connectionAttemptRef = useRef(0);
   const roomRef = useRef<Room | null>(null);
+  // Freshest LiveKit token (refreshed via /session); read at connect time so
+  // a refresh never forces a reconnect by itself.
+  const livekitTokenRef = useRef(livekitToken);
+  const [exitKind, setExitKind] = useState<ExitKind | null>(null);
+  const exitKindRef = useRef<ExitKind | null>(null);
+  const intentionalDisconnectRef = useRef(false);
+  const [toasts, setToasts] = useState<RoomToast[]>([]);
+  const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const pushToast = useCallback((kind: RoomToast["kind"], text: string) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((previous) => [...previous.slice(-3), { id, kind, text }]);
+    const timer = setTimeout(() => {
+      toastTimers.current.delete(id);
+      setToasts((previous) => previous.filter((toast) => toast.id !== id));
+    }, 5000);
+    toastTimers.current.set(id, timer);
+  }, []);
+
+  useEffect(
+    () => () => {
+      toastTimers.current.forEach((timer) => clearTimeout(timer));
+      toastTimers.current.clear();
+    },
+    [],
+  );
 
   // Media states — default mic to FALSE; we do NOT auto-start mic on connect
   const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [isVideoEnabled, setIsVideoEnabled] = useState(false);
-  const initialMediaAppliedRef = useRef(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [qualityMode, setQualityMode] = useState<ScreenShareQualityMode>("high");
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
-  const [selectedMicId, setSelectedMicId] = useState("");
+  // Device prefs written by the pre-join UI; applied on join and kept in
+  // sync when switching devices in-room.
+  const [selectedMicId, setSelectedMicId] = useState(() => readDevicePrefs().micId ?? "");
+  const [selectedCameraId, setSelectedCameraId] = useState(() => readDevicePrefs().cameraId ?? "");
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState(
+    () => readDevicePrefs().speakerId ?? "",
+  );
+  const deviceList = useDeviceList();
+  // Desired mic/camera state, restored after retry/reconnect.
+  const desiredMicRef = useRef(initialMedia?.micEnabled ?? false);
+  const desiredCameraRef = useRef(initialMedia?.cameraEnabled ?? false);
+  const appliedMediaRoomRef = useRef<Room | null>(null);
+  const pendingActionsRef = useRef<Set<string>>(new Set());
 
   // Mic permission / error state
   const [micError, setMicError] = useState<string | null>(null);
@@ -104,10 +312,32 @@ export function RoomView({
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
   const [publicParticipants, setPublicParticipants] = useState<PublicParticipant[]>([]);
 
-  // Room metadata
-  const [roomTitle, setRoomTitle] = useState(session.roomCode);
+  // Room metadata. Title starts unknown (loading placeholder) so the header
+  // never flips from room code to title.
+  const [roomTitle, setRoomTitle] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [hasRoomPassword, setHasRoomPassword] = useState(false);
+  const [serverParticipantCount, setServerParticipantCount] = useState<number | null>(null);
+  const [verifiedHostId, setVerifiedHostId] = useState<string | undefined>(
+    initialSession.role === "host" ? initialSession.participantId : undefined,
+  );
+  const [roomCreatedAtMs, setRoomCreatedAtMs] = useState<number>(() => {
+    const parsed = roomCreatedAt ? Date.parse(roomCreatedAt) : NaN;
+    if (Number.isFinite(parsed)) return parsed;
+    // Fallback until GET room info supplies createdAt: first-seen time,
+    // persisted so the quota timer survives rejoin on this browser.
+    if (typeof window !== "undefined") {
+      try {
+        const key = `addaroom-room-started:${roomCode.toLowerCase()}`;
+        const stored = Number(localStorage.getItem(key));
+        if (Number.isFinite(stored) && stored > 0) return stored;
+        const now = Date.now();
+        localStorage.setItem(key, String(now));
+        return now;
+      } catch {}
+    }
+    return Date.now();
+  });
   const [hostActionError, setHostActionError] = useState<string | null>(null);
   const [isMicAllowed, setIsMicAllowed] = useState(true);
   const [isScreenShareAllowed, setIsScreenShareAllowed] = useState(true);
@@ -125,27 +355,26 @@ export function RoomView({
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
   const [isAddMediaOpen, setIsAddMediaOpen] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState<"participants" | "queue" | "chat" | null>(null);
+  const [isNetworkPanelOpen, setIsNetworkPanelOpen] = useState(false);
+  const [isDevicePanelOpen, setIsDevicePanelOpen] = useState(false);
+  const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
+  const [pendingKick, setPendingKick] = useState<PublicParticipant | null>(null);
+  const [overlayConfig, setOverlayConfig] = useState<OverlayChatConfig>(loadOverlayConfig);
+  const [isOverlaySettingsOpen, setIsOverlaySettingsOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OVERLAY_CONFIG_KEY, JSON.stringify(overlayConfig));
+    } catch {}
+  }, [overlayConfig]);
 
   // Hand raised status
   const [isHandRaised, setIsHandRaised] = useState(false);
-
-  // Free-tier usage monitoring
-  const [sessionDurationSeconds, setSessionDurationSeconds] = useState(0);
-  const [dismissedUsageWarning, setDismissedUsageWarning] = useState(false);
-
-  useEffect(() => {
-    if (!connected) return;
-    const timer = setInterval(() => {
-      setSessionDurationSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [connected]);
 
   // Audio playback hook — handles iOS Safari audio unlock
   const { canPlayAudio, startAudio } = useAudioPlayback(room ?? undefined);
   const networkMetrics = useNetworkTelemetry(room ?? undefined);
   const activeMicTrack = room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
-  const { level: micLevel, devices: microphoneDevices } = useMicrophoneMonitor(activeMicTrack);
 
   // Noise filter (WebRTC & LiveKit Krisp AI) + fullscreen hooks
   const {
@@ -162,17 +391,235 @@ export function RoomView({
   const { isFullscreen, isSupported: isFullscreenSupported, toggleFullscreen } = useFullscreen();
 
   useEffect(() => {
-    if (screenAudioAvailable !== true) return;
-    const timer = window.setTimeout(() => setScreenAudioAvailable(null), 5000);
+    if (screenAudioAvailable === null) return;
+    const timer = window.setTimeout(() => setScreenAudioAvailable(null), 8000);
     return () => window.clearTimeout(timer);
   }, [screenAudioAvailable]);
 
   // Active speakers tracking
   const [speakingParticipantIds, setSpeakingParticipantIds] = useState<string[]>([]);
 
-  const verifiedHostId =
-    publicParticipants.find((participant) => participant.role === "host")?.id ||
+  // Disconnect + stop tracks BEFORE showing any exit screen, so mic/camera
+  // never stay live behind a dialog.
+  const enterExit = useCallback(
+    (kind: ExitKind, options?: { clearSession?: boolean }) => {
+      if (exitKindRef.current) return;
+      exitKindRef.current = kind;
+      const currentRoom = roomRef.current;
+      stopLocalTracks(currentRoom);
+      try {
+        currentRoom?.disconnect();
+      } catch {}
+      roomRef.current = null;
+      setRoom(null);
+      setConnected(false);
+      if (options?.clearSession) clearRoomSession(roomCode);
+      setExitKind(kind);
+    },
+    [roomCode],
+  );
+
+  // Fetch minimal public room info: {code,title,status,capacity,
+  // hasPassword,participantCount,createdAt,...}. The roster is derived from
+  // LiveKit presence; a legacy `participants` array is used only as a merge
+  // source for permissions when present.
+  const fetchRoomInfo = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/rooms/${encodedRoomCode}`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errorCode = data?.code || data?.error;
+        if (errorCode === "ROOM_ENDED" || errorCode === "ROOM_EXPIRED") {
+          enterExit("ended", { clearSession: true });
+        }
+        return null;
+      }
+      const info = (data?.room ?? data ?? {}) as Record<string, unknown>;
+      if (typeof info.title === "string" && info.title) setRoomTitle(info.title);
+      if (typeof info.status === "string") {
+        setIsLocked(info.status === "locked");
+        if (info.status === "ended") enterExit("ended", { clearSession: true });
+      }
+      if (typeof info.hasPassword === "boolean") setHasRoomPassword(info.hasPassword);
+      if (typeof info.participantCount === "number") {
+        setServerParticipantCount(info.participantCount);
+      }
+      if (typeof info.createdAt === "string") {
+        const parsed = Date.parse(info.createdAt);
+        if (Number.isFinite(parsed)) setRoomCreatedAtMs(parsed);
+      }
+      const hostId =
+        typeof info.hostParticipantId === "string"
+          ? info.hostParticipantId
+          : typeof info.hostId === "string"
+            ? info.hostId
+            : undefined;
+      if (hostId) setVerifiedHostId(hostId);
+      if (Array.isArray(info.participants)) {
+        const participants = info.participants as PublicParticipant[];
+        setPublicParticipants(participants);
+        const host = participants.find((participant) => participant.role === "host");
+        if (host) setVerifiedHostId(host.id);
+        const self = participants.find(
+          (participant) => participant.id === session.participantId,
+        );
+        if (self) {
+          setIsMicAllowed(!self.isMutedByHost);
+          setIsScreenShareAllowed(self.canScreenShare);
+        }
+      }
+      return info;
+    } catch {
+      return null;
+    }
+  }, [encodedRoomCode, enterExit, session.participantId]);
+
+  useEffect(() => {
+    void fetchRoomInfo();
+  }, [fetchRoomInfo]);
+
+  // Refresh the LiveKit token + role via /session (secret stays local).
+  const refreshSession = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/rooms/${encodedRoomCode}/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          participantId: session.participantId,
+          sessionSecret: session.sessionSecret,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errorCode = data?.code || data?.error;
+        if (errorCode === "ROOM_ENDED" || errorCode === "ROOM_EXPIRED") {
+          enterExit("ended", { clearSession: true });
+        }
+        return false;
+      }
+      if (typeof data?.livekitToken === "string") livekitTokenRef.current = data.livekitToken;
+      const serverSession = (data?.session ?? {}) as Partial<ClientSession>;
+      if (serverSession.role === "host" || serverSession.role === "member") {
+        setSession((previous) => {
+          const next = {
+            ...previous,
+            role: serverSession.role as ClientSession["role"],
+            displayName: serverSession.displayName || previous.displayName,
+            avatar: serverSession.avatar || previous.avatar,
+          };
+          saveRoomSession(next);
+          return next;
+        });
+        if (serverSession.role === "host") setVerifiedHostId(session.participantId);
+      }
+      if (typeof data?.room?.createdAt === "string") {
+        const parsed = Date.parse(data.room.createdAt);
+        if (Number.isFinite(parsed)) setRoomCreatedAtMs(parsed);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [encodedRoomCode, enterExit, session.participantId, session.sessionSecret]);
+
+  // Keep a fresh token ready for retries (LiveKit tokens live ~2h).
+  useEffect(() => {
+    const timer = window.setInterval(() => void refreshSession(), 50 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshSession]);
+
+  const metadataHostId = [room?.localParticipant, ...remoteParticipants].find(
+    (participant) => participant && parseParticipantMetadata(participant).isHost,
+  )?.identity;
+  const effectiveHostId =
+    verifiedHostId ??
+    metadataHostId ??
     (session.role === "host" ? session.participantId : undefined);
+
+  // Host broadcasts: apply the payload immediately, then refetch room info
+  // so lock/title/password/host state can never go stale.
+  const handleHostCommand = useCallback(
+    (packet: HostCommandPacket) => {
+      switch (packet.action) {
+        case "lock_state": {
+          if (typeof packet.payload?.locked === "boolean") {
+            setIsLocked(packet.payload.locked);
+            pushToast(
+              "info",
+              packet.payload.locked
+                ? "The host locked the room. No new participants can join."
+                : "The host unlocked the room.",
+            );
+          }
+          break;
+        }
+        case "title_changed": {
+          if (packet.payload?.title) {
+            setRoomTitle(packet.payload.title);
+            pushToast("info", `Room renamed to “${packet.payload.title}”.`);
+          }
+          break;
+        }
+        case "password_state": {
+          if (typeof packet.payload?.hasPassword === "boolean") {
+            setHasRoomPassword(packet.payload.hasPassword);
+            pushToast(
+              "info",
+              packet.payload.hasPassword
+                ? "The host set a room password."
+                : "The host removed the room password.",
+            );
+          }
+          break;
+        }
+        case "mute": {
+          if (packet.targetParticipantId === session.participantId) {
+            const muted = packet.payload?.muted;
+            if (typeof muted === "boolean") {
+              setIsMicAllowed(!muted);
+              if (muted) desiredMicRef.current = false;
+              pushToast(
+                "info",
+                muted
+                  ? "The host muted your microphone."
+                  : "The host allowed your microphone again.",
+              );
+            }
+          }
+          break;
+        }
+        case "host_transferred": {
+          const newHostId = packet.payload?.newHostId || packet.targetParticipantId;
+          if (newHostId) {
+            setVerifiedHostId(newHostId);
+            setSession((previous) => {
+              const next = {
+                ...previous,
+                role: (newHostId === previous.participantId
+                  ? "host"
+                  : "member") as ClientSession["role"],
+              };
+              saveRoomSession(next);
+              return next;
+            });
+            pushToast(
+              "info",
+              newHostId === session.participantId
+                ? "You are now the host."
+                : "Host privileges were transferred.",
+            );
+            // New host needs a roomAdmin token; old host needs a plain one.
+            void refreshSession();
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      void fetchRoomInfo();
+    },
+    [fetchRoomInfo, pushToast, refreshSession, session.participantId],
+  );
 
   // LiveKit data channel hook
   const {
@@ -182,6 +629,8 @@ export function RoomView({
     raisedHands,
     kicked,
     ended,
+    sendError,
+    clearSendError,
     sendMessage,
     sendReaction,
     sendTyping,
@@ -192,11 +641,64 @@ export function RoomView({
     session.participantId,
     session.displayName,
     session.avatar,
-    verifiedHostId,
+    effectiveHostId,
+    { onHostCommand: handleHostCommand },
   );
 
-  const isHost = session.role === "host";
-  const hostParticipantId = verifiedHostId;
+  const isHost = session.role === "host" || effectiveHostId === session.participantId;
+  const hostParticipantId = effectiveHostId;
+
+  // Roster from LiveKit presence (includes self), merged with any legacy
+  // server roster details. This replaces the old unauthenticated roster.
+  const rosterParticipants = useMemo<PublicParticipant[]>(() => {
+    const serverById = new Map(publicParticipants.map((participant) => [participant.id, participant]));
+    const liveParticipants = [
+      ...(room?.localParticipant ? [room.localParticipant] : []),
+      ...remoteParticipants,
+    ];
+    const roster = liveParticipants.map((participant) => {
+      const server = serverById.get(participant.identity);
+      const metadata = parseParticipantMetadata(participant);
+      const sources = participant.permissions?.canPublishSources;
+      const canScreenShare = sources
+        ? sources.includes(Track.sourceToProto(Track.Source.ScreenShare))
+        : (server?.canScreenShare ?? true);
+      const isMutedByHost = sources
+        ? !sources.includes(Track.sourceToProto(Track.Source.Microphone))
+        : (server?.isMutedByHost ?? false);
+      return {
+        id: participant.identity,
+        displayName: participant.name || server?.displayName || participant.identity,
+        avatar: metadata.avatar || server?.avatar || participant.identity,
+        role: (participant.identity === effectiveHostId ? "host" : "member") as PublicParticipant["role"],
+        joinedAt: server?.joinedAt || new Date(0).toISOString(),
+        canScreenShare,
+        isMutedByHost,
+      };
+    });
+    if (!roster.some((participant) => participant.id === session.participantId)) {
+      roster.unshift({
+        id: session.participantId,
+        displayName: session.displayName,
+        avatar: session.avatar,
+        role: isHost ? "host" : "member",
+        joinedAt: new Date(0).toISOString(),
+        canScreenShare: isScreenShareAllowed,
+        isMutedByHost: !isMicAllowed,
+      });
+    }
+    return roster;
+  }, [
+    room,
+    remoteParticipants,
+    publicParticipants,
+    effectiveHostId,
+    session,
+    isHost,
+    isMicAllowed,
+    isScreenShareAllowed,
+  ]);
+
   const mediaQueue = useMediaQueue({
     room,
     isHost,
@@ -206,17 +708,33 @@ export function RoomView({
     sessionSecret: session.sessionSecret,
   });
 
+  // Surface chat/media-queue failures as toasts.
+  useEffect(() => {
+    if (!sendError) return;
+    pushToast("error", sendError);
+    clearSendError();
+  }, [sendError, clearSendError, pushToast]);
+
+  useEffect(() => {
+    if (!mediaQueue.lastError) return;
+    pushToast("error", mediaQueue.lastError);
+    mediaQueue.clearError();
+  }, [mediaQueue.lastError, mediaQueue.clearError, pushToast]);
+
+  const isChatVisible = isChatOpen || mobileDrawer === "chat";
+
   // Keep unread state and an in-room toast up-to-date without replaying the
   // notification for our locally optimistic message or duplicate renders.
   useEffect(() => {
     const newRemoteMessages = selectIncomingMessages(messages, session.participantId, notifiedMessageIds.current);
     if (!newRemoteMessages.length) return;
     newRemoteMessages.forEach((message) => notifiedMessageIds.current.add(message.id));
-    if (notifiedMessageIds.current.size > 500) {
+    while (notifiedMessageIds.current.size > 500) {
       const oldest = notifiedMessageIds.current.values().next().value;
-      if (oldest) notifiedMessageIds.current.delete(oldest);
+      if (oldest === undefined) break;
+      notifiedMessageIds.current.delete(oldest);
     }
-    if (isChatOpen) return;
+    if (isChatVisible) return;
     setUnreadCount((prev) => prev + newRemoteMessages.length);
     setRoomNotifications((previous) =>
       capRoomNotifications([
@@ -231,7 +749,7 @@ export function RoomView({
         })),
       ]),
     );
-  }, [messages, isChatOpen, session.participantId]);
+  }, [messages, isChatVisible, session.participantId]);
 
   useEffect(() => {
     const timers = roomNotifications.map((notification) => {
@@ -254,41 +772,11 @@ export function RoomView({
     setUnreadCount(0);
   }, [dismissRoomNotification]);
 
-  // Handle kicked or room ended events
+  // Kicked / room ended: media is stopped first, then an in-app screen.
   useEffect(() => {
-    if (kicked) {
-      clearRoomSession(roomCode);
-      alert("You have been removed from the room by the host.");
-      router.push("/");
-    }
-    if (ended) {
-      clearRoomSession(roomCode);
-      alert("The host has ended this Adda.");
-      router.push("/");
-    }
-  }, [kicked, ended, roomCode, router]);
-
-  // Fetch initial public room info
-  const fetchRoomInfo = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/rooms/${roomCode}`);
-      if (res.ok) {
-        const data = await res.json();
-        setRoomTitle(data.room.title);
-        setIsLocked(data.room.status === "locked");
-        setPublicParticipants(data.room.participants || []);
-        const self = (data.room.participants || []).find((participant: PublicParticipant) => participant.id === session.participantId);
-        if (self) {
-          setIsMicAllowed(!self.isMutedByHost);
-          setIsScreenShareAllowed(self.canScreenShare);
-        }
-      }
-    } catch {}
-  }, [roomCode, session.participantId]);
-
-  useEffect(() => {
-    fetchRoomInfo();
-  }, [fetchRoomInfo]);
+    if (kicked) enterExit("kicked", { clearSession: true });
+    else if (ended) enterExit("ended", { clearSession: true });
+  }, [kicked, ended, enterExit]);
 
   // Connect to LiveKit Room. This effect intentionally depends only on the
   // connection inputs and explicit retry counter, never on Room-derived state.
@@ -326,14 +814,18 @@ export function RoomView({
     };
     const handleDisconnected = (reason?: unknown) => {
       logDiagnostic("room disconnected event", reason);
-      if (!active) return;
+      if (!active || exitKindRef.current || intentionalDisconnectRef.current) return;
+      if (isDuplicateIdentityReason(reason)) {
+        // Same identity joined elsewhere (another tab/device). Keep the
+        // stored session — the other tab is using it.
+        enterExit("duplicate");
+        return;
+      }
       roomRef.current = null;
       setRoom(null);
       setConnected(false);
       setIsReconnecting(false);
-      setConnectingError(
-        reason ? `Disconnected from the media server (${String(reason)}).` : "Disconnected from the media server."
-      );
+      setConnectingError(describeDisconnectReason(reason));
       setConnectionStage("failed");
     };
     const handleReconnecting = () => {
@@ -347,6 +839,13 @@ export function RoomView({
       logDiagnostic("room reconnected");
       setIsReconnecting(false);
       setConnectionStage("connected");
+      updateRemotes();
+      // Resync authoritative state after a reconnect.
+      void fetchRoomInfo();
+      void refreshSession();
+      setIsMicEnabled(lkRoom.localParticipant.isMicrophoneEnabled);
+      setIsVideoEnabled(lkRoom.localParticipant.isCameraEnabled);
+      setIsScreenSharing(lkRoom.localParticipant.isScreenShareEnabled);
       const pub = lkRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
       if (pub?.track) {
         reapplyKrispIfNeeded(pub.track as LocalAudioTrack).catch((error) => {
@@ -361,6 +860,11 @@ export function RoomView({
         const eventKey = `join:${identity}:${attemptId}`;
         if (!notifiedParticipantEvents.current.has(eventKey)) {
           notifiedParticipantEvents.current.add(eventKey);
+          while (notifiedParticipantEvents.current.size > 200) {
+            const oldest = notifiedParticipantEvents.current.values().next().value;
+            if (oldest === undefined) break;
+            notifiedParticipantEvents.current.delete(oldest);
+          }
           soundManager.playJoin();
           setRoomNotifications((previous) =>
             capRoomNotifications([
@@ -369,7 +873,7 @@ export function RoomView({
                 id: `participant:${eventKey}`,
                 kind: "join" as const,
                 senderName: participant?.name || identity,
-                avatar: (() => { try { return JSON.parse(participant?.metadata || "{}").avatar || identity; } catch { return identity; } })(),
+                avatar: parseParticipantMetadata(participant).avatar || identity,
                 text: "joined the room",
                 expiresAt: getRoomNotificationExpiry(),
               },
@@ -387,6 +891,11 @@ export function RoomView({
         const eventKey = `leave:${identity}:${attemptId}`;
         if (!notifiedParticipantEvents.current.has(eventKey)) {
           notifiedParticipantEvents.current.add(eventKey);
+          while (notifiedParticipantEvents.current.size > 200) {
+            const oldest = notifiedParticipantEvents.current.values().next().value;
+            if (oldest === undefined) break;
+            notifiedParticipantEvents.current.delete(oldest);
+          }
           soundManager.playLeave();
           setRoomNotifications((previous) =>
             capRoomNotifications([
@@ -395,7 +904,7 @@ export function RoomView({
                 id: `participant:${eventKey}`,
                 kind: "leave" as const,
                 senderName: participant?.name || identity,
-                avatar: (() => { try { return JSON.parse(participant?.metadata || "{}").avatar || identity; } catch { return identity; } })(),
+                avatar: parseParticipantMetadata(participant).avatar || identity,
                 text: "left the room",
                 expiresAt: getRoomNotificationExpiry(),
               },
@@ -427,7 +936,8 @@ export function RoomView({
       setIsScreenSharing(lkRoom.localParticipant.isScreenShareEnabled);
       if (pub.source === Track.Source.Microphone) {
         setIsMicEnabled(false);
-        cleanupKrisp().catch(() => {});
+        // Krisp preference is preserved across mute; it reapplies on the
+        // next mic publish instead of being destroyed here.
       }
       if (pub.source === Track.Source.Camera) {
         setIsVideoEnabled(false);
@@ -476,7 +986,9 @@ export function RoomView({
       if (!active || participant && participant !== lkRoom.localParticipant) return;
       const sources = lkRoom.localParticipant.permissions?.canPublishSources;
       if (!sources) return;
-      setIsMicAllowed(sources.includes(Track.sourceToProto(Track.Source.Microphone)));
+      const micAllowed = sources.includes(Track.sourceToProto(Track.Source.Microphone));
+      setIsMicAllowed(micAllowed);
+      if (!micAllowed) desiredMicRef.current = false;
       setIsScreenShareAllowed(sources.includes(Track.sourceToProto(Track.Source.ScreenShare)));
     };
     const handleActiveSpeakersChanged = (speakers: Participant[]) => {
@@ -486,7 +998,7 @@ export function RoomView({
     const connectionAttempt = createRoomConnectionAttempt(
       lkRoom,
       livekitUrl,
-      livekitToken,
+      livekitTokenRef.current,
       [
         { event: RoomEvent.Connected, handler: handleConnected },
         { event: RoomEvent.Disconnected, handler: handleDisconnected },
@@ -501,6 +1013,7 @@ export function RoomView({
         { event: RoomEvent.TrackUnmuted, handler: handleLocalTrackUnmuted },
         { event: RoomEvent.ParticipantPermissionsChanged, handler: handleParticipantPermissionsChanged },
         { event: RoomEvent.ActiveSpeakersChanged, handler: handleActiveSpeakersChanged },
+        { event: RoomEvent.ParticipantMetadataChanged, handler: updateRemotes },
       ],
     );
 
@@ -533,184 +1046,503 @@ export function RoomView({
     return () => {
       logDiagnostic("connection effect cleanup");
       active = false;
-      cleanupKrisp().catch(() => {});
       roomRef.current = roomRef.current === lkRoom ? null : roomRef.current;
       if (roomRef.current === null) setRoom(null);
       connectionAttempt.cleanup();
     };
-  }, [livekitUrl, livekitToken, fetchRoomInfo, cleanupKrisp, reapplyKrispIfNeeded, connectionRetry]);
+  }, [livekitUrl, fetchRoomInfo, refreshSession, enterExit, cleanupKrisp, reapplyKrispIfNeeded, connectionRetry]);
+
+  useEffect(
+    () => () => {
+      cleanupKrisp().catch(() => {});
+    },
+    [cleanupKrisp],
+  );
+
+  // Tab close / refresh: disconnect LiveKit presence immediately.
+  // NOTE: we deliberately do NOT sendBeacon the /leave endpoint here.
+  // Server session verification requires leftAt to be null, so a beacon
+  // leave on pagehide would break refresh-reconnect (and host resume)
+  // because /session cannot reactivate a left participant. Presence/host
+  // promotion on tab close therefore relies on the LiveKit disconnect;
+  // explicit Leave (below) is the only path that marks leftAt.
+  useEffect(() => {
+    const handlePageHide = () => {
+      const currentRoom = roomRef.current;
+      if (!currentRoom) return;
+      stopLocalTracks(currentRoom);
+      try {
+        currentRoom.disconnect();
+      } catch {}
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      // Restored from BFCache after pagehide disconnected us: reconnect.
+      if (event.persisted && !exitKindRef.current) {
+        intentionalDisconnectRef.current = false;
+        setConnectingError(null);
+        setConnectionRetry((retry) => retry + 1);
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, []);
 
   // ---- Media toggle handlers ----
 
-  const getMicCaptureOptions = useCallback((noiseEnabled: boolean, deviceId?: string): AudioCaptureOptions => ({
-    noiseSuppression: noiseEnabled,
-    echoCancellation: noiseEnabled,
-    autoGainControl: noiseEnabled,
-    ...(deviceId ? { deviceId } : {}),
-  }), []);
+  // The noise toggle controls noise suppression only; echo cancellation and
+  // auto-gain control always stay on to avoid feedback loops.
+  const getMicCaptureOptions = useCallback(
+    (noiseEnabled: boolean, deviceId?: string): AudioCaptureOptions => ({
+      noiseSuppression: noiseEnabled,
+      echoCancellation: true,
+      autoGainControl: true,
+      ...(deviceId ? { deviceId } : {}),
+    }),
+    [],
+  );
 
-  const handleToggleMic = async () => {
-    if (!room) return;
-    setMicError(null);
-    const next = !isMicEnabled;
-    if (next && !isMicAllowed) {
-      setMicError("The host has muted your microphone. Ask the host to allow microphone access before unmuting.");
-      return;
-    }
-    try {
-      await room.localParticipant.setMicrophoneEnabled(next, getMicCaptureOptions(isNoiseEnabled, selectedMicId || undefined));
-      // Only update state AFTER the LiveKit call succeeds
-      setIsMicEnabled(next);
-      soundManager.unlock();
-      next ? soundManager.playMicOn() : soundManager.playMicOff();
-      if (next) {
-        const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-        if (pub?.track) {
-          reapplyKrispIfNeeded(pub.track as LocalAudioTrack).catch(() => {});
-        }
+  const withPendingGuard = useCallback(
+    async (key: string, action: () => Promise<void>) => {
+      if (pendingActionsRef.current.has(key)) return;
+      pendingActionsRef.current.add(key);
+      try {
+        await action();
+      } finally {
+        pendingActionsRef.current.delete(key);
       }
-    } catch (err: any) {
-      console.warn("Failed to toggle mic:", err);
-      // Provide user-visible error
-      const msg =
-        err?.name === "NotAllowedError"
-          ? "Microphone permission denied. Please allow microphone access in your browser settings."
-          : err?.name === "NotFoundError"
-          ? "No microphone found. Please connect a microphone."
-          : err?.name === "NotReadableError"
+    },
+    [],
+  );
+
+  const micErrorMessage = (err: any, fallback: string) =>
+    err?.name === "NotAllowedError"
+      ? "Microphone permission denied. Please allow microphone access in your browser settings."
+      : err?.name === "NotFoundError" || err?.name === "OverconstrainedError"
+        ? "That microphone is no longer available."
+        : err?.name === "NotReadableError"
           ? "Microphone is in use by another app."
-          : "Could not access microphone. Please check your device.";
-      setMicError(msg);
-      // Do NOT change isMicEnabled — revert to actual state
-    }
-  };
+          : fallback;
 
-  const handleToggleNoise = async () => {
-    if (!room) return;
-    const next = !isNoiseEnabled;
-    const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-
-    try {
-      if (isMicEnabled && publication?.track) {
-        await room.localParticipant.unpublishTrack(publication.track, true);
-        await room.localParticipant.setMicrophoneEnabled(true, getMicCaptureOptions(next, selectedMicId || undefined));
-      }
-      setNoiseEnabled(next);
-    } catch (err) {
-      console.warn("Failed to apply microphone noise reduction setting:", err);
-      if (isMicEnabled && !room.localParticipant.isMicrophoneEnabled) {
-        try {
-          await room.localParticipant.setMicrophoneEnabled(true, getMicCaptureOptions(isNoiseEnabled, selectedMicId || undefined));
-        } catch (restoreError) {
-          console.error("Failed to restore microphone after noise reduction change:", restoreError);
-        }
-      }
-    }
-  };
-
-  const handleSelectMicrophone = async (deviceId: string) => {
-    if (!room || !isMicEnabled || deviceId === selectedMicId) {
-      setSelectedMicId(deviceId);
-      return;
-    }
-    const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-    try {
-      if (publication?.track) await room.localParticipant.unpublishTrack(publication.track, true);
-      await room.localParticipant.setMicrophoneEnabled(true, getMicCaptureOptions(isNoiseEnabled, deviceId));
-      setSelectedMicId(deviceId);
-      const nextPublication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-      if (nextPublication?.track) await reapplyKrispIfNeeded(nextPublication.track as LocalAudioTrack);
-    } catch (error: any) {
-      setMicError(error?.name === "OverconstrainedError" || error?.name === "NotFoundError" ? "That microphone is no longer available." : "Could not switch microphones.");
-    }
-  };
-  const handleToggleVideo = async () => {
-    if (!room) return;
-    setCameraError(null);
-    const currentCamera = room.localParticipant.getTrackPublication(Track.Source.Camera);
-    const next = !(Boolean(currentCamera?.track) && !Boolean(currentCamera?.isMuted));
-    try {
-      await room.localParticipant.setCameraEnabled(next, { facingMode });
-      // Only update state AFTER the LiveKit call succeeds
-      const publication = room.localParticipant.getTrackPublication(Track.Source.Camera);
-      setIsVideoEnabled(Boolean(publication?.track) && !Boolean(publication?.isMuted));
-    } catch (err: any) {
-      console.warn("Failed to toggle camera:", err);
-      const msg =
-        err?.name === "NotAllowedError"
-          ? "Camera permission denied. Please allow camera access in your browser settings."
-          : err?.name === "NotFoundError"
-          ? "No camera found on this device."
-          : err?.name === "NotReadableError"
+  const cameraErrorMessage = (err: any, fallback: string) =>
+    err?.name === "NotAllowedError"
+      ? "Camera permission denied. Please allow camera access in your browser settings."
+      : err?.name === "NotFoundError" || err?.name === "OverconstrainedError"
+        ? "That camera is no longer available."
+        : err?.name === "NotReadableError"
           ? "Camera is in use by another app."
-          : "Could not access camera. Please check your device.";
-      setCameraError(msg);
-      // Do NOT change isVideoEnabled — revert to actual state
-    }
-  };
+          : fallback;
 
-  const handleFlipCamera = async () => {
-    if (!room || !isVideoEnabled) return;
-    const nextFacing = facingMode === "user" ? "environment" : "user";
-    setFacingMode(nextFacing);
-    try {
-      await room.localParticipant.setCameraEnabled(false);
-      await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
-    } catch (err) {
-      console.warn("Failed to flip camera:", err);
-      setFacingMode(facingMode); // revert
-    }
-  };
+  /** Enables the mic, falling back to the default device if the saved one is gone. */
+  const enableMicrophoneWithFallback = useCallback(
+    async (targetRoom: Room, deviceId: string) => {
+      try {
+        await targetRoom.localParticipant.setMicrophoneEnabled(
+          true,
+          getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
+        );
+      } catch (err: any) {
+        if (deviceId && (err?.name === "OverconstrainedError" || err?.name === "NotFoundError")) {
+          await targetRoom.localParticipant.setMicrophoneEnabled(
+            true,
+            getMicCaptureOptions(isNoiseEnabled),
+          );
+          setSelectedMicId("");
+          writeDevicePrefs({ micId: "" });
+          pushToast("info", "Saved microphone was unavailable; using the default microphone.");
+          return;
+        }
+        throw err;
+      }
+    },
+    [getMicCaptureOptions, isNoiseEnabled, pushToast],
+  );
 
-  useEffect(() => {
-    if (!room || !initialMedia || initialMediaAppliedRef.current) return;
-    initialMediaAppliedRef.current = true;
-    const applyInitialMedia = async () => {
-      if (initialMedia.cameraEnabled) {
+  const enableCameraWithFallback = useCallback(
+    async (targetRoom: Room, deviceId: string) => {
+      try {
+        await targetRoom.localParticipant.setCameraEnabled(
+          true,
+          deviceId ? { deviceId } : { facingMode },
+        );
+      } catch (err: any) {
+        if (deviceId && (err?.name === "OverconstrainedError" || err?.name === "NotFoundError")) {
+          await targetRoom.localParticipant.setCameraEnabled(true, { facingMode });
+          setSelectedCameraId("");
+          writeDevicePrefs({ cameraId: "" });
+          pushToast("info", "Saved camera was unavailable; using the default camera.");
+          return;
+        }
+        throw err;
+      }
+    },
+    [facingMode, pushToast],
+  );
+
+  const applySpeakerPreference = useCallback(
+    async (targetRoom: Room, speakerId: string) => {
+      if (!speakerId) return;
+      const roomWithSink = targetRoom as Room & {
+        switchActiveDevice?: (kind: string, deviceId: string) => Promise<boolean>;
+      };
+      if (typeof roomWithSink.switchActiveDevice === "function") {
+        await roomWithSink.switchActiveDevice("audiooutput", speakerId);
+        return;
+      }
+      // Fallback: route every rendered audio element via setSinkId.
+      const elements = Array.from(document.querySelectorAll("audio"));
+      await Promise.all(
+        elements.map(async (element) => {
+          const sinkElement = element as HTMLAudioElement & {
+            setSinkId?: (id: string) => Promise<void>;
+          };
+          if (typeof sinkElement.setSinkId === "function") {
+            await sinkElement.setSinkId(speakerId);
+          }
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleToggleMic = () =>
+    withPendingGuard("mic", async () => {
+      if (!room) return;
+      setMicError(null);
+      // Derive from the actual publication, not React state, so rapid
+      // toggles and host mutes cannot desync the UI.
+      const next = !room.localParticipant.isMicrophoneEnabled;
+      if (next && !isMicAllowed) {
+        setMicError(
+          "The host has muted your microphone. Ask the host to allow microphone access before unmuting.",
+        );
+        return;
+      }
+      try {
+        if (next) await enableMicrophoneWithFallback(room, selectedMicId);
+        else await room.localParticipant.setMicrophoneEnabled(false);
+        desiredMicRef.current = next;
+        setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
+        soundManager.unlock();
+        if (next) soundManager.playMicOn();
+        else soundManager.playMicOff();
+        if (next) {
+          const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+          if (pub?.track) {
+            reapplyKrispIfNeeded(pub.track as LocalAudioTrack).catch(() => {});
+          }
+        }
+      } catch (err: any) {
+        console.warn("Failed to toggle mic:", err);
+        setMicError(micErrorMessage(err, "Could not access microphone. Please check your device."));
+        setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
+      }
+    });
+
+  const handleToggleNoise = () =>
+    withPendingGuard("noise", async () => {
+      if (!room) return;
+      const next = !isNoiseEnabled;
+      const wasMicEnabled = room.localParticipant.isMicrophoneEnabled;
+      const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+      try {
+        if (wasMicEnabled && publication?.track) {
+          await room.localParticipant.unpublishTrack(publication.track, true);
+          await room.localParticipant.setMicrophoneEnabled(
+            true,
+            getMicCaptureOptions(next, selectedMicId || undefined),
+          );
+          const nextPublication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+          if (nextPublication?.track) {
+            await reapplyKrispIfNeeded(nextPublication.track as LocalAudioTrack);
+          }
+        }
+        setNoiseEnabled(next);
+        pushToast(
+          "info",
+          next
+            ? "Noise suppression on. Echo cancellation and auto-gain stay on."
+            : "Noise suppression off. Echo cancellation and auto-gain stay on.",
+        );
+      } catch (err) {
+        console.warn("Failed to apply microphone noise reduction setting:", err);
+        // Restore the previous mic setup so the user is never stranded muted.
+        if (wasMicEnabled && !room.localParticipant.isMicrophoneEnabled) {
+          try {
+            await room.localParticipant.setMicrophoneEnabled(
+              true,
+              getMicCaptureOptions(isNoiseEnabled, selectedMicId || undefined),
+            );
+            const restored = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+            if (restored?.track) await reapplyKrispIfNeeded(restored.track as LocalAudioTrack);
+          } catch (restoreError) {
+            console.error("Failed to restore microphone after noise change:", restoreError);
+            setMicError("Microphone could not be restored. Toggle the mic to retry.");
+          }
+        }
+        setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
+      }
+    });
+
+  const handleSelectMicrophone = (deviceId: string) =>
+    withPendingGuard("mic-device", async () => {
+      const previousDeviceId = selectedMicId;
+      if (!room || !room.localParticipant.isMicrophoneEnabled) {
+        setSelectedMicId(deviceId);
+        writeDevicePrefs({ micId: deviceId });
+        return;
+      }
+      if (deviceId === previousDeviceId) return;
+      const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+      try {
+        if (publication?.track) await room.localParticipant.unpublishTrack(publication.track, true);
+        await room.localParticipant.setMicrophoneEnabled(
+          true,
+          getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
+        );
+        setSelectedMicId(deviceId);
+        writeDevicePrefs({ micId: deviceId });
+        setIsMicEnabled(true);
+        const nextPublication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+        if (nextPublication?.track) {
+          await reapplyKrispIfNeeded(nextPublication.track as LocalAudioTrack);
+        }
+        pushToast("success", "Microphone switched.");
+      } catch (error: any) {
+        // Restore the previous microphone.
         try {
-          await room.localParticipant.setCameraEnabled(true, { facingMode });
-          const publication = room.localParticipant.getTrackPublication(Track.Source.Camera);
-          setIsVideoEnabled(Boolean(publication?.track) && !Boolean(publication?.isMuted));
+          if (!room.localParticipant.isMicrophoneEnabled) {
+            await room.localParticipant.setMicrophoneEnabled(
+              true,
+              getMicCaptureOptions(isNoiseEnabled, previousDeviceId || undefined),
+            );
+            const restored = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+            if (restored?.track) await reapplyKrispIfNeeded(restored.track as LocalAudioTrack);
+          }
+          setMicError(
+            `${micErrorMessage(error, "Could not switch microphones.")} Restored your previous microphone.`,
+          );
+        } catch {
+          setMicError("Could not switch microphones, and the previous one could not be restored. Toggle the mic to retry.");
+        }
+        setSelectedMicId(previousDeviceId);
+        setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
+      }
+    });
+
+  const handleSelectCamera = (deviceId: string) =>
+    withPendingGuard("camera-device", async () => {
+      const previousDeviceId = selectedCameraId;
+      if (!room || !room.localParticipant.isCameraEnabled) {
+        setSelectedCameraId(deviceId);
+        writeDevicePrefs({ cameraId: deviceId });
+        return;
+      }
+      if (deviceId === previousDeviceId) return;
+      try {
+        await room.localParticipant.setCameraEnabled(false);
+        await room.localParticipant.setCameraEnabled(
+          true,
+          deviceId ? { deviceId } : { facingMode },
+        );
+        setSelectedCameraId(deviceId);
+        writeDevicePrefs({ cameraId: deviceId });
+        setIsVideoEnabled(true);
+        pushToast("success", "Camera switched.");
+      } catch (error: any) {
+        try {
+          if (!room.localParticipant.isCameraEnabled) {
+            await room.localParticipant.setCameraEnabled(
+              true,
+              previousDeviceId ? { deviceId: previousDeviceId } : { facingMode },
+            );
+          }
+          setCameraError(
+            `${cameraErrorMessage(error, "Could not switch cameras.")} Restored your previous camera.`,
+          );
+        } catch {
+          setCameraError("Could not switch cameras, and the previous one could not be restored. Toggle the camera to retry.");
+        }
+        setSelectedCameraId(previousDeviceId);
+        setIsVideoEnabled(room.localParticipant.isCameraEnabled);
+      }
+    });
+
+  const handleSelectSpeaker = (deviceId: string) =>
+    withPendingGuard("speaker-device", async () => {
+      const previousDeviceId = selectedSpeakerId;
+      if (!room) {
+        setSelectedSpeakerId(deviceId);
+        writeDevicePrefs({ speakerId: deviceId });
+        return;
+      }
+      try {
+        await applySpeakerPreference(room, deviceId);
+        setSelectedSpeakerId(deviceId);
+        writeDevicePrefs({ speakerId: deviceId });
+        pushToast("success", "Speaker switched.");
+      } catch {
+        try {
+          await applySpeakerPreference(room, previousDeviceId);
+        } catch {}
+        setSelectedSpeakerId(previousDeviceId);
+        pushToast("error", "Could not switch speaker. Restored the previous output.");
+      }
+    });
+
+  const handleToggleVideo = () =>
+    withPendingGuard("camera", async () => {
+      if (!room) return;
+      setCameraError(null);
+      const next = !room.localParticipant.isCameraEnabled;
+      try {
+        if (next) await enableCameraWithFallback(room, selectedCameraId);
+        else await room.localParticipant.setCameraEnabled(false);
+        desiredCameraRef.current = next;
+        setIsVideoEnabled(room.localParticipant.isCameraEnabled);
+      } catch (err: any) {
+        console.warn("Failed to toggle camera:", err);
+        setCameraError(cameraErrorMessage(err, "Could not access camera. Please check your device."));
+        setIsVideoEnabled(room.localParticipant.isCameraEnabled);
+      }
+    });
+
+  const handleFlipCamera = () =>
+    withPendingGuard("camera-flip", async () => {
+      if (!room || !room.localParticipant.isCameraEnabled) return;
+      const previousFacing = facingMode;
+      const nextFacing = facingMode === "user" ? "environment" : "user";
+      try {
+        await room.localParticipant.setCameraEnabled(false);
+        await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+        setFacingMode(nextFacing);
+        setSelectedCameraId("");
+        writeDevicePrefs({ cameraId: "" });
+        setIsVideoEnabled(true);
+      } catch (err: any) {
+        // Restore the previous camera instead of stranding video off.
+        try {
+          if (!room.localParticipant.isCameraEnabled) {
+            await room.localParticipant.setCameraEnabled(true, { facingMode: previousFacing });
+          }
+          setCameraError(
+            `${cameraErrorMessage(err, "Could not flip camera.")} Restored your previous camera.`,
+          );
+        } catch {
+          setCameraError("Could not flip camera, and the previous camera could not be restored. Toggle the camera to retry.");
+        }
+        setFacingMode(previousFacing);
+        setIsVideoEnabled(room.localParticipant.isCameraEnabled);
+      }
+    });
+
+  // Apply desired mic/camera (pre-join choices first, then whatever was on
+  // before a disconnect) once per Room instance, using saved device prefs.
+  useEffect(() => {
+    if (!room || appliedMediaRoomRef.current === room) return;
+    appliedMediaRoomRef.current = room;
+    const applyDesiredMedia = async () => {
+      const prefs = readDevicePrefs();
+      if (prefs.speakerId) {
+        applySpeakerPreference(room, prefs.speakerId).catch(() => {
+          pushToast("error", "Saved speaker was unavailable; using the default output.");
+        });
+      }
+      if (desiredCameraRef.current && !room.localParticipant.isCameraEnabled) {
+        try {
+          await enableCameraWithFallback(room, prefs.cameraId ?? selectedCameraId);
+          setIsVideoEnabled(room.localParticipant.isCameraEnabled);
         } catch (error: any) {
-          setCameraError(error?.name === "NotAllowedError" ? "Camera permission denied. Turn your camera on with the room controls after allowing access." : "Could not start your camera. Use the camera control to retry.");
+          setCameraError(
+            cameraErrorMessage(
+              error,
+              "Could not start your camera. Use the camera control to retry.",
+            ),
+          );
         }
       }
-      if (initialMedia.micEnabled) {
-        try {
-          await room.localParticipant.setMicrophoneEnabled(true, getMicCaptureOptions(isNoiseEnabled));
-          setIsMicEnabled(true);
-        } catch (error: any) {
-          setMicError(error?.name === "NotAllowedError" ? "Microphone permission denied. Allow access and turn your microphone on with the room controls." : "Could not start your microphone. Use the microphone control to retry.");
+      if (desiredMicRef.current && !room.localParticipant.isMicrophoneEnabled) {
+        if (!isMicAllowed) {
+          setMicError("The host has muted your microphone, so it stayed off.");
+        } else {
+          try {
+            await enableMicrophoneWithFallback(room, prefs.micId ?? selectedMicId);
+            setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
+            const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+            if (pub?.track) reapplyKrispIfNeeded(pub.track as LocalAudioTrack).catch(() => {});
+          } catch (error: any) {
+            setMicError(
+              micErrorMessage(
+                error,
+                "Could not start your microphone. Use the microphone control to retry.",
+              ),
+            );
+          }
         }
       }
     };
-    void applyInitialMedia();
-  }, [room, initialMedia, facingMode, getMicCaptureOptions, isNoiseEnabled]);
+    void applyDesiredMedia();
+    // selected* ids are initial prefs; re-running on switch would fight the user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, isMicAllowed, enableCameraWithFallback, enableMicrophoneWithFallback, applySpeakerPreference, pushToast, reapplyKrispIfNeeded]);
 
-  const handleToggleScreenShare = async () => {
-    if (!room) return;
-    const next = !isScreenSharing;
-    if (next && !isScreenShareAllowed) {
-      setHostActionError("The host has disabled screen sharing for you.");
-      return;
-    }
-    try {
-      if (next) {
-        const opts = getScreenShareOptions(qualityMode);
-        await room.localParticipant.setScreenShareEnabled(true, opts);
-        setIsScreenSharing(true);
-        const audioPublication = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
-        setScreenAudioAvailable(!!audioPublication?.track);
-      } else {
-        await room.localParticipant.setScreenShareEnabled(false);
-        setIsScreenSharing(false);
-        setScreenAudioAvailable(null);
+  const handleToggleScreenShare = () =>
+    withPendingGuard("screen-share", async () => {
+      if (!room) return;
+      const next = !room.localParticipant.isScreenShareEnabled;
+      if (next && !isScreenShareAllowed) {
+        pushToast("error", "The host has disabled screen sharing for you.");
+        setHostActionError("The host has disabled screen sharing for you.");
+        return;
       }
-    } catch (err) {
-      console.warn("Failed to toggle screen share:", err);
-      setIsScreenSharing(false);
-    }
-  };
+      try {
+        if (next) {
+          const opts = getScreenShareOptions(qualityMode);
+          await room.localParticipant.setScreenShareEnabled(true, opts);
+          setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
+          const audioPublication = room.localParticipant.getTrackPublication(
+            Track.Source.ScreenShareAudio,
+          );
+          setScreenAudioAvailable(!!audioPublication?.track);
+          if (!room.localParticipant.isScreenShareEnabled) {
+            pushToast("error", "Screen sharing did not start. Check the browser picker and try again.");
+          }
+        } else {
+          await room.localParticipant.setScreenShareEnabled(false);
+          setIsScreenSharing(false);
+          setScreenAudioAvailable(null);
+        }
+      } catch (err: any) {
+        console.warn("Failed to toggle screen share:", err);
+        setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
+        if (next) {
+          pushToast(
+            "error",
+            err?.name === "NotAllowedError"
+              ? "Screen sharing was cancelled or denied. Allow screen capture in the browser picker to share."
+              : "Screen sharing failed to start. Your browser or device may not support it here.",
+          );
+        } else {
+          pushToast("error", "Could not stop screen sharing. Try again.");
+        }
+      }
+    });
+
+  const handleChangeQualityMode = useCallback(
+    (mode: ScreenShareQualityMode) => {
+      setQualityMode(mode);
+      if (roomRef.current?.localParticipant.isScreenShareEnabled) {
+        pushToast(
+          "info",
+          "Share quality changed. Restart screen sharing to apply the new quality.",
+        );
+      }
+    },
+    [pushToast],
+  );
 
   const handleFullscreenAction = () => {
     if (isFullscreenSupported) {
@@ -724,157 +1556,252 @@ export function RoomView({
   const handleToggleHandRaise = () => {
     const next = !isHandRaised;
     setIsHandRaised(next);
-    toggleHandRaise(isHandRaised);
+    void toggleHandRaise(isHandRaised);
   };
 
   // ---- Host action handlers ----
 
-  const handleUpdateLock = async (locked: boolean) => {
-    const res = await fetch(`/api/rooms/${roomCode}/lock`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-        locked,
-      }),
-    });
-    if (res.ok) {
-      setIsLocked(locked);
-      sendHostBroadcast("lock_state", undefined);
-    }
-  };
-
-  const handleUpdateTitle = async (newTitle: string) => {
-    const res = await fetch(`/api/rooms/${roomCode}/title`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-        title: newTitle,
-      }),
-    });
-    if (res.ok) {
-      setRoomTitle(newTitle);
-    }
-  };
-
-  const handleKickParticipant = async (targetId: string) => {
-    const res = await fetch(`/api/rooms/${roomCode}/moderate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-        action: "kick",
-        targetParticipantId: targetId,
-      }),
-    });
-    if (res.ok) {
-      sendHostBroadcast("kick", targetId);
-      fetchRoomInfo();
-    } else {
-      setHostActionError("The kick did not complete. Refresh the participant list and try again.");
-    }
-  };
-
-  const handleMuteParticipant = async (targetId: string, muted: boolean) => {
-    const res = await fetch(`/api/rooms/${roomCode}/moderate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ participantId: session.participantId, sessionSecret: session.sessionSecret, action: "mute", targetParticipantId: targetId, muted }),
-    });
-    if (!res.ok) {
-      setHostActionError("Could not update the participant microphone permission.");
-      return;
-    }
-    setHostActionError(null);
-    await fetchRoomInfo();
-    sendHostBroadcast("mute", targetId);
-  };
-
-  const handleSetScreenSharePermission = async (targetId: string, allowed: boolean) => {
-    const res = await fetch(`/api/rooms/${roomCode}/moderate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ participantId: session.participantId, sessionSecret: session.sessionSecret, action: "toggle_screen_share", targetParticipantId: targetId, canScreenShare: allowed }),
-    });
-    if (!res.ok) {
-      setHostActionError("Could not update the participant screen-share permission.");
-      return;
-    }
-    setHostActionError(null);
-    await fetchRoomInfo();
-  };
-
-  const handleTransferHost = async (targetId: string) => {
-    const res = await fetch(`/api/rooms/${roomCode}/moderate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-        action: "transfer_host",
-        targetParticipantId: targetId,
-      }),
-    });
-    if (res.ok) {
-      setSession((prev) => ({ ...prev, role: "member" }));
-      sendHostBroadcast("host_transferred", targetId);
-      fetchRoomInfo();
-    }
-  };
-
-  const handleEndRoom = async () => {
-    cleanupKrisp().catch(() => {});
-    await fetch(`/api/rooms/${roomCode}/end`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-      }),
-    });
-    sendHostBroadcast("room_ended");
-    clearRoomSession(roomCode);
-    router.push("/");
-  };
-
-  const handleSetPassword = async (password: string | null) => {
-    const res = await fetch(`/api/rooms/${roomCode}/password`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        participantId: session.participantId,
-        sessionSecret: session.sessionSecret,
-        password: password ?? undefined,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setHasRoomPassword(!!data.hasPassword);
-    }
-  };
-
-  const handleLeaveRoom = async () => {
-    if (confirm("Leave this room?")) {
-      cleanupKrisp().catch(() => {});
+  const roomApiPost = useCallback(
+    async (
+      path: string,
+      body: Record<string, unknown>,
+    ): Promise<{ ok: boolean; data: any; error: string | null }> => {
       try {
-        await fetch(`/api/rooms/${roomCode}/leave`, {
+        const res = await fetch(`/api/rooms/${encodedRoomCode}/${path}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             participantId: session.participantId,
             sessionSecret: session.sessionSecret,
+            ...body,
           }),
         });
-      } catch {}
-      clearRoomSession(roomCode);
-      if (room) {
-        room.disconnect();
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          return {
+            ok: false,
+            data,
+            error:
+              (typeof data?.message === "string" && data.message) ||
+              (typeof data?.error === "string" && !/^[A-Z_]+$/.test(data.error)
+                ? data.error
+                : null) ||
+              "The action did not complete. Please try again.",
+          };
+        }
+        return { ok: true, data, error: null };
+      } catch {
+        return { ok: false, data: null, error: "Network error. Check your connection and try again." };
       }
-      router.push("/");
+    },
+    [encodedRoomCode, session.participantId, session.sessionSecret],
+  );
+
+  const hostActionFailed = useCallback(
+    (message: string) => {
+      setHostActionError(message);
+      pushToast("error", message);
+    },
+    [pushToast],
+  );
+
+  const handleUpdateLock = async (locked: boolean) => {
+    const previous = isLocked;
+    setIsLocked(locked); // optimistic
+    const { ok, error } = await roomApiPost("lock", { locked });
+    if (!ok) {
+      setIsLocked(previous);
+      hostActionFailed(error || "Could not update the room lock.");
+      return;
+    }
+    setHostActionError(null);
+    pushToast("success", locked ? "Room locked." : "Room unlocked.");
+    void sendHostBroadcast("lock_state", undefined, { locked });
+    void fetchRoomInfo();
+  };
+
+  const handleUpdateTitle = async (newTitle: string) => {
+    const previous = roomTitle;
+    setRoomTitle(newTitle); // optimistic
+    const { ok, error } = await roomApiPost("title", { title: newTitle });
+    if (!ok) {
+      setRoomTitle(previous);
+      hostActionFailed(error || "Could not rename the room.");
+      return;
+    }
+    setHostActionError(null);
+    pushToast("success", "Room title updated.");
+    void sendHostBroadcast("title_changed", undefined, { title: newTitle });
+    void fetchRoomInfo();
+  };
+
+  // Kick asks for confirmation first (modal rendered below).
+  const handleKickParticipant = async (targetId: string) => {
+    const target =
+      rosterParticipants.find((participant) => participant.id === targetId) ??
+      ({
+        id: targetId,
+        displayName: "this participant",
+        avatar: targetId,
+        role: "member",
+        joinedAt: new Date(0).toISOString(),
+        canScreenShare: true,
+        isMutedByHost: false,
+      } as PublicParticipant);
+    setPendingKick(target);
+  };
+
+  const confirmKickParticipant = async () => {
+    if (!pendingKick) return;
+    const target = pendingKick;
+    setPendingKick(null);
+    const { ok, error } = await roomApiPost("moderate", {
+      action: "kick",
+      targetParticipantId: target.id,
+    });
+    if (!ok) {
+      hostActionFailed(error || "The kick did not complete. Refresh the participant list and try again.");
+      return;
+    }
+    setHostActionError(null);
+    pushToast("success", `${target.displayName} was removed from the room.`);
+    void sendHostBroadcast("kick", target.id);
+    void fetchRoomInfo();
+  };
+
+  const handleMuteParticipant = async (targetId: string, muted: boolean) => {
+    const { ok, error } = await roomApiPost("moderate", {
+      action: "mute",
+      targetParticipantId: targetId,
+      muted,
+    });
+    if (!ok) {
+      hostActionFailed(error || "Could not update the participant microphone permission.");
+      return;
+    }
+    setHostActionError(null);
+    pushToast("success", muted ? "Participant muted." : "Participant can use their microphone.");
+    void sendHostBroadcast("mute", targetId, { muted });
+    void fetchRoomInfo();
+  };
+
+  const handleSetScreenSharePermission = async (targetId: string, allowed: boolean) => {
+    const { ok, error } = await roomApiPost("moderate", {
+      action: "toggle_screen_share",
+      targetParticipantId: targetId,
+      canScreenShare: allowed,
+    });
+    if (!ok) {
+      hostActionFailed(error || "Could not update the participant screen-share permission.");
+      return;
+    }
+    setHostActionError(null);
+    pushToast(
+      "success",
+      allowed ? "Screen sharing allowed for participant." : "Screen sharing disabled for participant.",
+    );
+    void sendHostBroadcast("mute", targetId, { canScreenShare: allowed });
+    void fetchRoomInfo();
+  };
+
+  const handleTransferHost = async (targetId: string) => {
+    const previousSession = session;
+    const previousHostId = verifiedHostId;
+    // Optimistic: demote self immediately so controls respond without lag.
+    setVerifiedHostId(targetId);
+    setSession((previous) => ({ ...previous, role: "member" }));
+    const { ok, error } = await roomApiPost("moderate", {
+      action: "transfer_host",
+      targetParticipantId: targetId,
+    });
+    if (!ok) {
+      setVerifiedHostId(previousHostId);
+      setSession(previousSession);
+      hostActionFailed(error || "Could not transfer host privileges.");
+      return;
+    }
+    setHostActionError(null);
+    saveRoomSession({ ...previousSession, role: "member" });
+    pushToast("success", "Host privileges transferred.");
+    void sendHostBroadcast("host_transferred", targetId, { newHostId: targetId });
+    void fetchRoomInfo();
+    void refreshSession();
+  };
+
+  const handleEndRoom = async () => {
+    const { ok, error } = await roomApiPost("end", {});
+    if (!ok) {
+      hostActionFailed(error || "Could not end the room. Please try again.");
+      return;
+    }
+    setHostActionError(null);
+    // Notify peers while still connected, then stop media and show the
+    // ended screen (no alert, no live mic/camera behind a dialog).
+    await sendHostBroadcast("room_ended").catch(() => false);
+    cleanupKrisp().catch(() => {});
+    enterExit("ended", { clearSession: true });
+  };
+
+  const handleSetPassword = async (password: string | null) => {
+    const previous = hasRoomPassword;
+    setHasRoomPassword(password !== null); // optimistic
+    const { ok, data, error } = await roomApiPost("password", {
+      password: password ?? undefined,
+    });
+    if (!ok) {
+      setHasRoomPassword(previous);
+      hostActionFailed(error || "Could not update the room password.");
+      return;
+    }
+    const nextHasPassword =
+      typeof data?.hasPassword === "boolean" ? data.hasPassword : password !== null;
+    setHasRoomPassword(nextHasPassword);
+    setHostActionError(null);
+    pushToast(
+      "success",
+      nextHasPassword ? "Room password set." : "Room password removed.",
+    );
+    void sendHostBroadcast("password_state", undefined, { hasPassword: nextHasPassword });
+    void fetchRoomInfo();
+  };
+
+  // Leave uses a custom confirm modal (rendered below), never native confirm.
+  const handleLeaveRoom = () => {
+    setIsLeaveConfirmOpen(true);
+  };
+
+  const confirmLeaveRoom = () => {
+    setIsLeaveConfirmOpen(false);
+    intentionalDisconnectRef.current = true;
+    cleanupKrisp().catch(() => {});
+    // Disconnect media first/in parallel; the leave call uses keepalive so
+    // navigation cannot cancel it.
+    const currentRoom = roomRef.current;
+    stopLocalTracks(currentRoom);
+    try {
+      currentRoom?.disconnect();
+    } catch {}
+    void fetch(`/api/rooms/${encodedRoomCode}/leave`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        participantId: session.participantId,
+        sessionSecret: session.sessionSecret,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+    clearRoomSession(roomCode);
+    router.push("/");
+  };
+
+  const handleCopyInviteLink = async () => {
+    const inviteUrl = `${window.location.origin}/join/${encodedRoomCode}`;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(inviteUrl);
+      pushToast("success", "Invite link copied.");
+    } catch {
+      pushToast("error", `Could not copy the invite link. Copy it manually: ${inviteUrl}`);
     }
   };
 
@@ -884,6 +1811,67 @@ export function RoomView({
     const publication = participant.getTrackPublication(Track.Source.Microphone);
     liveKitMicrophoneStates[participant.identity] = Boolean(publication && !publication.isMuted);
   }
+  if (exitKind) {
+    const exitCopy = {
+      kicked: {
+        title: "You were removed from the room",
+        body: "The host removed you from this Adda. Your microphone and camera have been turned off.",
+      },
+      ended: {
+        title: "This Adda has ended",
+        body: "The host ended the room for everyone. Your microphone and camera have been turned off.",
+      },
+      duplicate: {
+        title: "Opened in another tab",
+        body: "This room was opened in another tab or device with the same session, so this tab was disconnected. Your microphone and camera here have been turned off.",
+      },
+    }[exitKind];
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white">
+        <div
+          className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl"
+          role="alertdialog"
+          aria-labelledby="exit-title"
+          aria-describedby="exit-body"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-brand/15 text-brand border border-brand/30 flex items-center justify-center mx-auto mb-4">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <h2 id="exit-title" className="text-xl font-bold text-white mb-2">
+            {exitCopy.title}
+          </h2>
+          <p id="exit-body" className="text-xs text-gray-400 mb-6">
+            {exitCopy.body}
+          </p>
+          <div className="flex gap-2 justify-center">
+            {exitKind === "duplicate" && (
+              <button
+                onClick={() => {
+                  exitKindRef.current = null;
+                  intentionalDisconnectRef.current = false;
+                  setExitKind(null);
+                  setConnectingError(null);
+                  void refreshSession().finally(() =>
+                    setConnectionRetry((retry) => retry + 1),
+                  );
+                }}
+                className="px-4 py-2 rounded-xl bg-brand text-black text-xs font-bold hover:bg-cyan-300 transition-colors"
+              >
+                Use this tab instead
+              </button>
+            )}
+            <button
+              onClick={() => router.push("/")}
+              className="px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300 text-xs font-semibold"
+            >
+              Back to Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (connectingError) {
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 text-white">
@@ -896,9 +1884,13 @@ export function RoomView({
           <div className="flex gap-2 justify-center">
             <button
               onClick={() => {
+                intentionalDisconnectRef.current = false;
                 setConnectingError(null);
                 setIsReconnecting(false);
-                setConnectionRetry((retry) => retry + 1);
+                // Fresh token + desired mic/camera restore on the new Room.
+                void refreshSession().finally(() =>
+                  setConnectionRetry((retry) => retry + 1),
+                );
               }}
               className="px-4 py-2 rounded-xl bg-brand text-black text-xs font-bold hover:bg-cyan-300 transition-colors"
             >
@@ -931,7 +1923,7 @@ export function RoomView({
           <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand/15 text-brand ring-1 ring-brand/30 animate-pulse">
             <Loader2 className="w-6 h-6 animate-spin" />
           </div>
-          <div className="text-center"><p className="text-lg font-bold text-white">{stageLabel}</p><p className="mt-1 text-xs text-gray-500">{roomTitle}</p></div>
+          <div className="text-center"><p className="text-lg font-bold text-white">{stageLabel}</p><p className="mt-1 text-xs text-gray-500">{roomTitle ?? "Loading room…"}</p></div>
           <div className="w-full space-y-2 text-xs">
             {["Preparing your private room", "Establishing secure connection", "Joining your circle"].map((label, index) => {
               const activeIndex = connectionStage === "preparing" ? 0 : connectionStage === "connecting" ? 1 : 2;
@@ -957,12 +1949,41 @@ export function RoomView({
           <BrandLogo size="sm" />
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-bold text-xs sm:text-sm text-white truncate max-w-[100px] xs:max-w-[130px] sm:max-w-xs">
-              {roomTitle}
+            <span
+              className="font-bold text-xs sm:text-sm text-white truncate max-w-[100px] xs:max-w-[130px] sm:max-w-xs"
+              aria-label={roomTitle ? `Room title: ${roomTitle}` : "Loading room title"}
+            >
+              {roomTitle ?? <span className="text-gray-500 animate-pulse">Loading room…</span>}
             </span>
-            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#111111] border border-[#2a2a2a] text-[10px] sm:text-[11px] text-gray-400 font-medium flex-shrink-0">
+            {isLocked && (
+              <span
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300 font-semibold flex-shrink-0"
+                title="Room is locked to new participants"
+              >
+                <Lock className="w-3 h-3" />
+                <span className="hidden sm:inline">Locked</span>
+              </span>
+            )}
+            {hasRoomPassword && (
+              <span
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300 font-semibold flex-shrink-0"
+                title="Room is password protected"
+              >
+                <KeyRound className="w-3 h-3" />
+                <span className="hidden sm:inline">Password</span>
+              </span>
+            )}
+            <div
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#111111] border border-[#2a2a2a] text-[10px] sm:text-[11px] text-gray-400 font-medium flex-shrink-0"
+              aria-label={`${rosterParticipants.length} participants in room`}
+              title={
+                serverParticipantCount !== null
+                  ? `${rosterParticipants.length} in room (server reports ${serverParticipantCount})`
+                  : `${rosterParticipants.length} in room`
+              }
+            >
               <Users className="w-3 h-3 text-brand" />
-              <span>{remoteParticipants.length + 1}</span>
+              <span>{rosterParticipants.length}</span>
             </div>
           </div>
         </div>
@@ -1001,8 +2022,42 @@ export function RoomView({
             </button>
           )}
           <button
+            onClick={() => void handleCopyInviteLink()}
+            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            aria-label="Copy invite link"
+            title="Copy invite link"
+          >
+            <Link2 className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              setIsNetworkPanelOpen((open) => !open);
+              setIsDevicePanelOpen(false);
+            }}
+            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            aria-label="Show network stats"
+            aria-expanded={isNetworkPanelOpen}
+            title="Network stats"
+          >
+            <Wifi className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              setIsDevicePanelOpen((open) => !open);
+              setIsNetworkPanelOpen(false);
+              void deviceList.refreshDevices();
+            }}
+            className="min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 grid place-items-center hover:bg-[#1a1a1a] transition-colors"
+            aria-label="Choose camera, microphone and speaker"
+            aria-expanded={isDevicePanelOpen}
+            title="Devices"
+          >
+            <Settings2 className="w-4 h-4" />
+          </button>
+          <button
             onClick={() => setIsInviteOpen(true)}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-brand/10 hover:bg-brand/20 border border-brand/30 text-brand text-xs font-semibold transition-colors min-h-[38px]"
+            aria-label="Open invite options"
           >
             <span>Invite</span>
           </button>
@@ -1010,7 +2065,12 @@ export function RoomView({
       </header>
 
       {/* iOS Safari / Android audio unlock banner */}
-      {!canPlayAudio && (
+      {!canPlayAudio &&
+        remoteParticipants.some(
+          (participant) =>
+            participant.getTrackPublication(Track.Source.Microphone)?.track ||
+            participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track,
+        ) && (
         <button
           className="bg-brand/10 border-b border-brand/30 px-4 py-2.5 flex items-center justify-between text-xs text-brand z-30 animate-in fade-in cursor-pointer"
           onClick={startAudio}
@@ -1028,7 +2088,7 @@ export function RoomView({
 
       {/* Mic permission error banner */}
       {micError && (
-        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in">
+        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span>{micError}</span>
@@ -1036,6 +2096,7 @@ export function RoomView({
           <button
             onClick={() => setMicError(null)}
             className="p-1 rounded hover:bg-rose-500/20 ml-2 flex-shrink-0"
+            aria-label="Dismiss microphone error"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1044,7 +2105,7 @@ export function RoomView({
 
       {/* Camera error banner */}
       {cameraError && (
-        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in">
+        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
             <span>{cameraError}</span>
@@ -1052,39 +2113,162 @@ export function RoomView({
           <button
             onClick={() => setCameraError(null)}
             className="p-1 rounded hover:bg-rose-500/20 ml-2 flex-shrink-0"
+            aria-label="Dismiss camera error"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Free Tier Usage Advisory Banner (triggers when call reaches 90+ minutes) */}
-      {sessionDurationSeconds >= 5400 && !dismissedUsageWarning && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-200 z-30 animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-            <span>
-              <strong>Free-Tier Usage Advisory:</strong> This room has been active for{" "}
-              {Math.floor(sessionDurationSeconds / 60)} minutes (~
-              {((sessionDurationSeconds / 3600) * (remoteParticipants.length + 1)).toFixed(1)}{" "}
-              participant-hours). Free cloud accounts include ~100 participant-hours/month.
-            </span>
+      <UsageWarningBanner
+        roomCreatedAtMs={roomCreatedAtMs}
+        participantCount={rosterParticipants.length}
+      />
+
+      {/* Network stats panel */}
+      {isNetworkPanelOpen && (
+        <section
+          className="border-b border-[#2a2a2a] bg-[#0b0b0b]/95 px-4 py-3 z-30"
+          aria-label="Network statistics"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-300">
+              Network stats
+            </h2>
+            <button
+              onClick={() => setIsNetworkPanelOpen(false)}
+              className="p-1 rounded hover:bg-[#1a1a1a] text-gray-400"
+              aria-label="Close network stats"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px] text-gray-300">
+              <thead>
+                <tr className="text-gray-500">
+                  <th className="py-1 pr-3 font-semibold">Participant</th>
+                  <th className="py-1 pr-3 font-semibold">RTT</th>
+                  <th className="py-1 pr-3 font-semibold">Packet loss</th>
+                  <th className="py-1 pr-3 font-semibold">Jitter</th>
+                  <th className="py-1 pr-3 font-semibold">Bitrate</th>
+                  <th className="py-1 pr-3 font-semibold">Resolution</th>
+                  <th className="py-1 font-semibold">FPS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rosterParticipants.map((participant) => {
+                  const metric = networkMetrics[participant.id];
+                  return (
+                    <tr key={participant.id} className="border-t border-[#1c1c1c]">
+                      <td className="py-1.5 pr-3 font-semibold text-white">
+                        {participant.displayName}
+                        {participant.id === session.participantId ? " (you)" : ""}
+                      </td>
+                      <td className="py-1.5 pr-3">{formatStat(metric?.rttMs, "ms")}</td>
+                      <td className="py-1.5 pr-3">{formatStat(metric?.packetLossPercent, "%")}</td>
+                      <td className="py-1.5 pr-3">{formatStat(metric?.jitterMs, "ms")}</td>
+                      <td className="py-1.5 pr-3">{formatStat(metric?.bitrateKbps, "kbps")}</td>
+                      <td className="py-1.5 pr-3">{metric?.resolution ?? "—"}</td>
+                      <td className="py-1.5">{formatStat(metric?.fps, "fps")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-1 text-[10px] text-gray-600">
+            Measured to the LiveKit server; “—” means not available yet.
+          </p>
+        </section>
+      )}
+
+      {/* Device picker panel */}
+      {isDevicePanelOpen && (
+        <section
+          className="border-b border-[#2a2a2a] bg-[#0b0b0b]/95 px-4 py-3 z-30"
+          aria-label="Device settings"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-300">Devices</h2>
+            <button
+              onClick={() => setIsDevicePanelOpen(false)}
+              className="p-1 rounded hover:bg-[#1a1a1a] text-gray-400"
+              aria-label="Close device settings"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block text-[11px] font-semibold text-gray-400">
+              Microphone
+              <select
+                value={selectedMicId}
+                onChange={(event) => void handleSelectMicrophone(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand"
+                aria-label="Select microphone"
+              >
+                <option value="">Default microphone</option>
+                {deviceList.microphones.map((device, index) => (
+                  <option key={device.deviceId || index} value={device.deviceId}>
+                    {device.label || `Microphone ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-[11px] font-semibold text-gray-400">
+              Camera
+              <select
+                value={selectedCameraId}
+                onChange={(event) => void handleSelectCamera(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand"
+                aria-label="Select camera"
+              >
+                <option value="">Default camera</option>
+                {deviceList.cameras.map((device, index) => (
+                  <option key={device.deviceId || index} value={device.deviceId}>
+                    {device.label || `Camera ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-[11px] font-semibold text-gray-400">
+              Speaker
+              <select
+                value={selectedSpeakerId}
+                onChange={(event) => void handleSelectSpeaker(event.target.value)}
+                disabled={!deviceList.speakerSelectionSupported}
+                className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand disabled:opacity-50"
+                aria-label="Select speaker"
+              >
+                <option value="">Default speaker</option>
+                {deviceList.speakers.map((device, index) => (
+                  <option key={device.deviceId || index} value={device.deviceId}>
+                    {device.label || `Speaker ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+              {!deviceList.speakerSelectionSupported && (
+                <span className="mt-1 block font-normal text-gray-600">
+                  Speaker selection is not supported in this browser.
+                </span>
+              )}
+            </label>
           </div>
           <button
-            onClick={() => setDismissedUsageWarning(true)}
-            className="p-1 text-amber-300 hover:text-white rounded hover:bg-amber-500/20"
-            title="Dismiss notice"
+            onClick={() => setIsOverlaySettingsOpen(true)}
+            className="mt-3 rounded-lg border border-[#333] bg-[#151515] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-brand/50"
           >
-            <X className="w-3.5 h-3.5" />
+            Chat overlay settings
           </button>
-        </div>
+        </section>
       )}
 
       {/* Three-panel layout: Left sidebar | Center media | Right chat (desktop) */}
       <div className="flex-1 flex overflow-hidden min-h-0 relative">
         {/* Desktop participant and queue rail */}
         <aside className="room-rail hidden lg:flex w-64 xl:w-72 flex-shrink-0 flex-col bg-[#080808] border-r border-[#222] min-h-0">
-          <RoomSidebarLeft participants={publicParticipants} localParticipantId={session.participantId} speakingParticipantIds={speakingParticipantIds} networkMetrics={networkMetrics} microphoneStates={liveKitMicrophoneStates} className="!w-full !border-r-0 flex-1 min-h-0" />
+          <RoomSidebarLeft participants={rosterParticipants} localParticipantId={session.participantId} speakingParticipantIds={speakingParticipantIds} networkMetrics={networkMetrics} microphoneStates={liveKitMicrophoneStates} className="!w-full !border-r-0 flex-1 min-h-0" />
           <section className="h-[38%] min-h-[190px] border-t border-[#222] flex-shrink-0">
             <MediaQueuePanel queue={mediaQueue.queue} currentIndex={mediaQueue.currentIndex} isPlaying={mediaQueue.isPlaying} isHost={isHost} localParticipantId={session.participantId} onPlayItem={mediaQueue.playItem} onRemoveItem={mediaQueue.removeItem} onOpenAddMedia={() => setIsAddMediaOpen(true)} />
           </section>
@@ -1098,7 +2282,7 @@ export function RoomView({
                 <MediaStage currentItem={mediaQueue.currentItem} isPlaying={mediaQueue.isPlaying} currentTime={mediaQueue.currentTime} isHost={mediaQueue.canControlCurrentItem} canAddMedia={true} onPlay={mediaQueue.play} onPause={mediaQueue.pause} onSeek={mediaQueue.seek} onEnded={mediaQueue.nextItem} onOpenAddMedia={() => setIsAddMediaOpen(true)} onTimeUpdate={mediaQueue.setCurrentTime} />
               </section>
               <section className="h-28 sm:h-32 flex-shrink-0 border-t border-[#222]">
-                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={setQualityMode} />
+                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} />
               </section>
             </>
           ) : <ParticipantGrid
@@ -1113,7 +2297,7 @@ export function RoomView({
             networkMetrics={networkMetrics}
             onStopScreenShare={() => handleToggleScreenShare()}
             qualityMode={qualityMode}
-            onChangeQualityMode={setQualityMode}
+            onChangeQualityMode={handleChangeQualityMode}
           />}
 
           {screenAudioAvailable === true && isScreenSharing && (
@@ -1128,9 +2312,32 @@ export function RoomView({
             </div>
           )}
 
-          {screenAudioAvailable === false && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100 shadow-xl" role="status">
-              System audio was not captured. In Chrome, choose a browser tab and enable “Share tab audio”, or select system audio in the picker when available.
+          {screenAudioAvailable === false && isScreenSharing && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100 shadow-xl flex items-start gap-2" role="status">
+              <span>
+                System audio was not captured. In Chrome, choose a browser tab and enable “Share tab audio”, or select system audio in the picker when available.
+              </span>
+              <button
+                onClick={() => setScreenAudioAvailable(null)}
+                className="p-0.5 rounded hover:bg-amber-400/20 flex-shrink-0"
+                aria-label="Dismiss screen audio notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Floating chat overlay over grid / media stage (screen-share
+              stage renders its own overlay). Config is persisted. */}
+          {![room?.localParticipant, ...remoteParticipants].some(
+            (participant) => participant?.isScreenShareEnabled,
+          ) && (
+            <div className="pointer-events-none absolute inset-0 z-20">
+              <ScreenChatOverlay
+                messages={messages}
+                currentParticipantId={session.participantId}
+                config={overlayConfig}
+              />
             </div>
           )}
 
@@ -1166,7 +2373,7 @@ export function RoomView({
                     <div className="w-8 h-1 rounded-full bg-zinc-600 mx-auto absolute top-2 left-1/2 -translate-x-1/2" />
                     <h2 className="text-sm font-semibold text-white">
                       {mobileDrawer === "participants"
-                        ? `Participants · ${publicParticipants.length}`
+                        ? `Participants · ${rosterParticipants.length}`
                         : mobileDrawer === "queue"
                         ? `Media Queue · ${mediaQueue.queue.length}`
                         : `Room Chat · ${messages.length}`}
@@ -1183,7 +2390,7 @@ export function RoomView({
                 <div className="flex-1 min-h-0 overflow-y-auto">
                   {mobileDrawer === "participants" ? (
                     <RoomSidebarLeft
-                      participants={publicParticipants}
+                      participants={rosterParticipants}
                       localParticipantId={session.participantId}
                       speakingParticipantIds={speakingParticipantIds}
                       networkMetrics={networkMetrics}
@@ -1237,7 +2444,8 @@ export function RoomView({
       </div>
 
       {/* Bottom Media Control Bar */}
-      <RoomControlBar
+      <RoomControlBarWithMicLevel
+        track={activeMicTrack}
         isMicEnabled={isMicEnabled}
         isVideoEnabled={isVideoEnabled}
         isScreenSharing={isScreenSharing}
@@ -1255,14 +2463,12 @@ export function RoomView({
         krispState={krispState}
         isKrispSupported={isKrispSupported}
         krispErrorMessage={krispErrorMessage}
-        micLevel={micLevel}
-        microphoneDevices={microphoneDevices}
         selectedMicId={selectedMicId}
         onToggleMic={handleToggleMic}
         onToggleVideo={handleToggleVideo}
         onFlipCamera={handleFlipCamera}
         onToggleScreenShare={handleToggleScreenShare}
-        onChangeQualityMode={setQualityMode}
+        onChangeQualityMode={handleChangeQualityMode}
         onSendReaction={sendReaction}
         onToggleHandRaise={handleToggleHandRaise}
         onToggleChat={() => {
@@ -1293,20 +2499,20 @@ export function RoomView({
         isOpen={isInviteOpen}
         onClose={() => setIsInviteOpen(false)}
         roomCode={roomCode}
-        roomTitle={roomTitle}
+        roomTitle={roomTitle ?? "AddaRoom"}
       />
 
       {/* Host Controls Dialog */}
-      <HostControlsDialog
+      <HostControlsDialogWithTimer
+        roomCreatedAtMs={roomCreatedAtMs}
         isOpen={isHostControlsOpen}
         onClose={() => setIsHostControlsOpen(false)}
         roomCode={roomCode}
-        roomTitle={roomTitle}
+        roomTitle={roomTitle ?? ""}
         isLocked={isLocked}
         hasPassword={hasRoomPassword}
-        participants={publicParticipants}
+        participants={rosterParticipants}
         currentParticipantId={session.participantId}
-        sessionDurationSeconds={sessionDurationSeconds}
         onUpdateLock={handleUpdateLock}
         onUpdateTitle={handleUpdateTitle}
         onKickParticipant={handleKickParticipant}
@@ -1319,6 +2525,125 @@ export function RoomView({
       />
 
       <AddMediaDialog isOpen={isAddMediaOpen} onClose={() => setIsAddMediaOpen(false)} onAddItem={mediaQueue.addItem} localParticipantId={session.participantId} localDisplayName={session.displayName} />
+
+      <ScreenChatOverlaySettings
+        isOpen={isOverlaySettingsOpen}
+        onClose={() => setIsOverlaySettingsOpen(false)}
+        config={overlayConfig}
+        onChange={(updates) =>
+          setOverlayConfig((previous) => ({ ...previous, ...updates }))
+        }
+      />
+
+      {/* Leave confirmation (custom modal, not native confirm) */}
+      {isLeaveConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="leave-title"
+          aria-describedby="leave-body"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
+            <h2 id="leave-title" className="text-base font-bold text-white mb-2">
+              Leave this room?
+            </h2>
+            <p id="leave-body" className="text-xs text-gray-400 mb-6">
+              Your microphone and camera will turn off. You can rejoin later with the invite
+              link while the room is still active.
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setIsLeaveConfirmOpen(false)}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+              >
+                Stay
+              </button>
+              <button
+                onClick={confirmLeaveRoom}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+              >
+                Leave room
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Kick confirmation */}
+      {pendingKick && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="kick-title"
+          aria-describedby="kick-body"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
+            <h2 id="kick-title" className="text-base font-bold text-white mb-2">
+              Remove {pendingKick.displayName}?
+            </h2>
+            <p id="kick-body" className="text-xs text-gray-400 mb-6">
+              They will be disconnected immediately and cannot rejoin with their current
+              session.
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setPendingKick(null)}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void confirmKickParticipant()}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+              >
+                Remove participant
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Action toasts */}
+      <div
+        className="pointer-events-none fixed bottom-24 left-1/2 z-[70] flex w-full max-w-sm -translate-x-1/2 flex-col items-center gap-2 px-4"
+        aria-live="polite"
+      >
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            role={toast.kind === "error" ? "alert" : "status"}
+            className={`pointer-events-auto flex w-full items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
+              toast.kind === "error"
+                ? "border-rose-500/40 bg-rose-950/90 text-rose-100"
+                : toast.kind === "success"
+                  ? "border-brand/40 bg-black/90 text-gray-100"
+                  : "border-[#333] bg-black/90 text-gray-100"
+            }`}
+          >
+            {toast.kind === "success" ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 flex-shrink-0 text-brand" />
+            ) : (
+              <AlertTriangle
+                className={`mt-0.5 h-4 w-4 flex-shrink-0 ${
+                  toast.kind === "error" ? "text-rose-400" : "text-amber-400"
+                }`}
+              />
+            )}
+            <span className="flex-1">{toast.text}</span>
+            <button
+              onClick={() =>
+                setToasts((previous) => previous.filter((item) => item.id !== toast.id))
+              }
+              className="p-0.5 rounded hover:bg-white/10 flex-shrink-0"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -30,7 +30,8 @@ export function RoomSidebarLeft({
     <aside
       className={`w-64 flex-col flex-shrink-0 bg-[#111111] border-r border-[#1a1a1a] overflow-y-auto ${className}`}
     >
-      <div className="p-4 border-b border-[#1a1a1a]">
+      {/* Hidden below lg: the mobile drawer supplies its own header, so only one shows. */}
+      <div className="p-4 border-b border-[#1a1a1a] max-lg:hidden">
         <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
           Participants ({participants.length})
         </h3>
@@ -38,7 +39,7 @@ export function RoomSidebarLeft({
 
       <div className="p-2 space-y-1">
         {participants.length === 0 ? (
-          <p className="text-xs text-gray-600 italic p-3 text-center">Just you here…</p>
+          <p className="text-xs text-gray-300 italic p-3 text-center">Just you here…</p>
         ) : (
           participants.map((p) => {
             const isLocal = p.id === localParticipantId;
@@ -70,10 +71,10 @@ export function RoomSidebarLeft({
                 {/* Name + badges */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-white truncate">
+                  <span className="min-w-0 text-xs font-semibold text-white truncate" title={p.displayName}>
                       {p.displayName}
                       {isLocal && (
-                        <span className="ml-1 text-gray-500 font-normal">(you)</span>
+                        <span className="ml-1 text-gray-300 font-normal">(you)</span>
                       )}
                     </span>
                     {p.role === "host" && (
@@ -88,12 +89,13 @@ export function RoomSidebarLeft({
                   <Wifi className="w-3 h-3" />{rttMs === null ? "-- ms" : `${rttMs} ms`}
                 </span>
 
+                <span className="sr-only">{speaking ? "Speaking. " : ""}{microphoneStates[p.id] === false || (microphoneStates[p.id] === undefined && p.isMutedByHost) ? "Microphone muted." : "Microphone on."}</span>
                 {/* Mic status */}
-                <div className="flex-shrink-0">
+                <div className="flex-shrink-0" aria-hidden="true">
                   {microphoneStates[p.id] === false || (microphoneStates[p.id] === undefined && p.isMutedByHost) ? (
                     <MicOff className="w-3.5 h-3.5 text-rose-400" />
                   ) : (
-                    <Mic className="w-3.5 h-3.5 text-gray-500" />
+                    <Mic className="w-3.5 h-3.5 text-gray-300" />
                   )}
                 </div>
               </div>

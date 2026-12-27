@@ -1,60 +1,64 @@
-import { NextResponse } from "next/server";
-import { roomStore } from "@/server/db";
+import { roomStore, RoomEndedError } from "@/server/db";
 import { setRoomPasswordSchema } from "@/lib/validations";
 import bcrypt from "bcryptjs";
+import {
+  json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
+  authenticateParticipant, validationError, internalError,
+} from "@/server/api-helpers";
 
 const BCRYPT_ROUNDS = 10;
 
 /**
  * POST /api/rooms/[code]/password
  * Body: { participantId, sessionSecret, password? }
- * - password present & non-empty → set/change password
- * - password absent or empty → remove password
+ * - password present & non-empty after trim (min 4 chars, enforced by
+ *   schema) → set/change password. The trimmed value is hashed, and
+ *   verification trims too, so " hunter2 " and "hunter2" are the same.
+ * - password absent/empty/null → remove password
  */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
-    const { code } = await params;
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-
-    const parsed = setRoomPasswordSchema.safeParse(body);
+    const limited = await rateLimitGuard(req, "room-mutate");
+    if (limited) return limited;
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = setRoomPasswordSchema.safeParse(parsedBody.body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid request body", details: parsed.error.flatten() }, { status: 400 });
+      return validationError(
+        parsed.error.issues[0]?.message || "Invalid request body",
+        parsed.error.flatten(),
+      );
     }
 
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
+    const { code } = await params;
+    const resolved = await resolveRoom(code);
+    if ("response" in resolved) return resolved.response;
+    const { room } = resolved;
 
-    const { participantId, sessionSecret, password } = parsed.data;
-    const host = await roomStore.verifyParticipantSession(room.id, participantId, sessionSecret);
-    if (!host || host.role !== "host") {
-      return NextResponse.json({ error: "Forbidden: Only the host can set a room password" }, { status: 403 });
-    }
+    const auth = await authenticateParticipant(room, parsed.data.participantId, parsed.data.sessionSecret, {
+      hostOnly: true,
+      hostMessage: "Only the host can set a room password",
+    });
+    if ("response" in auth) return auth.response;
 
-    if (password && password.trim().length > 0) {
-      // Set/change password — hash server-side only
-      const hash = await bcrypt.hash(password.trim(), BCRYPT_ROUNDS);
-      await roomStore.setRoomPassword(room.id, hash);
-      console.log(`[API /password] Password set for room ${code}`);
-      return NextResponse.json({ success: true, hasPassword: true });
-    } else {
-      // Remove password
+    const trimmed = parsed.data.password?.trim();
+    try {
+      if (trimmed) {
+        const hash = await bcrypt.hash(trimmed, BCRYPT_ROUNDS);
+        await roomStore.setRoomPassword(room.id, hash);
+        return json({ success: true, hasPassword: true });
+      }
       await roomStore.setRoomPassword(room.id, null);
-      console.log(`[API /password] Password removed for room ${code}`);
-      return NextResponse.json({ success: true, hasPassword: false });
+      return json({ success: true, hasPassword: false });
+    } catch (err) {
+      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      throw err;
     }
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/password] Error:", error?.message || error);
-    return NextResponse.json({ error: "Failed to update room password" }, { status: 500 });
+  } catch (error) {
+    return internalError("/api/rooms/[code]/password", error, "Failed to update room password");
   }
 }
 
@@ -68,35 +72,32 @@ export async function DELETE(
   { params }: { params: Promise<{ code: string }> }
 ) {
   try {
+    const limited = await rateLimitGuard(req, "room-mutate");
+    if (limited) return limited;
+    const parsedBody = await parseJsonBody(req);
+    if (!parsedBody.ok) return parsedBody.response;
+    const parsed = setRoomPasswordSchema.safeParse(parsedBody.body);
+    if (!parsed.success) return validationError("Invalid request body");
+
     const { code } = await params;
-    let body: unknown;
+    const resolved = await resolveRoom(code);
+    if ("response" in resolved) return resolved.response;
+    const { room } = resolved;
+
+    const auth = await authenticateParticipant(room, parsed.data.participantId, parsed.data.sessionSecret, {
+      hostOnly: true,
+      hostMessage: "Only the host can remove a room password",
+    });
+    if ("response" in auth) return auth.response;
+
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      await roomStore.setRoomPassword(room.id, null);
+    } catch (err) {
+      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      throw err;
     }
-
-    const parsed = setRoomPasswordSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-    }
-
-    const room = await roomStore.getRoomByCode(code);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-
-    const { participantId, sessionSecret } = parsed.data;
-    const host = await roomStore.verifyParticipantSession(room.id, participantId, sessionSecret);
-    if (!host || host.role !== "host") {
-      return NextResponse.json({ error: "Forbidden: Only the host can remove a room password" }, { status: 403 });
-    }
-
-    await roomStore.setRoomPassword(room.id, null);
-    console.log(`[API /password] Password removed for room ${code}`);
-    return NextResponse.json({ success: true, hasPassword: false });
-  } catch (error: any) {
-    console.error("[API /api/rooms/[code]/password] DELETE Error:", error?.message || error);
-    return NextResponse.json({ error: "Failed to remove room password" }, { status: 500 });
+    return json({ success: true, hasPassword: false });
+  } catch (error) {
+    return internalError("/api/rooms/[code]/password DELETE", error, "Failed to remove room password");
   }
 }

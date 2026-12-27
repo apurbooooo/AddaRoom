@@ -42,14 +42,12 @@ export function MediaQueuePanel({
         <span className="text-xs font-bold uppercase tracking-wider text-gray-400">
           Media Queue ({queue.length})
         </span>
-        {true && (
-          <button
+        <button
             onClick={onOpenAddMedia}
             className="flex items-center gap-1 px-2 py-1 rounded-lg bg-brand/20 hover:bg-brand/30 text-brand text-xs font-semibold transition-colors min-h-[28px]"
           >
-            <Plus className="w-3 h-3" /> Add
-          </button>
-        )}
+          <Plus className="w-3 h-3" /> Add
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-1 p-2">

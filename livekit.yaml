@@ -1,4 +1,9 @@
-# LiveKit Open Source Server Configuration for AddaRoom
+# LiveKit open-source server configuration for AddaRoom self-hosting.
+#
+# API keys are NOT stored here. docker-compose.yml injects them from your
+# .env file via LIVEKIT_KEYS, so no known/default credential is committed.
+# See docs/SELF_HOSTING.md for the full setup.
+
 port: 7880
 bind_addresses:
     - ""
@@ -7,16 +12,26 @@ rtc:
     tcp_port: 7881
     port_range_start: 50000
     port_range_end: 50050
-    use_external_ip: false
+    # Required behind NAT (most cloud VMs): advertise the public IP in ICE
+    # candidates, otherwise remote browsers cannot reach the media ports.
+    use_external_ip: true
 
+# TURN is DISABLED by default. Only enable it once you have a real domain
+# and TLS certificates for it — TURN/TLS cannot work with an empty domain.
+# To enable (see docs/SELF_HOSTING.md "TURN" section):
+#   1. Point turn.<your-domain> (or your domain) at this server.
+#   2. Obtain certs (e.g. via Caddy/ACME) and mount them into the container.
+#   3. Uncomment the turn block below, set domain/cert paths, and uncomment
+#      the 3478/udp + 5349/tcp port mappings in docker-compose.yml.
+# turn:
+#     enabled: true
+#     domain: turn.example.com
+#     tls_port: 5349
+#     udp_port: 3478
+#     cert_file: /etc/livekit-certs/fullchain.pem
+#     key_file: /etc/livekit-certs/privkey.pem
 turn:
-    enabled: true
-    domain: ""
-    tls_port: 5349
-    udp_port: 3478
-
-keys:
-    devkey: secret
+    enabled: false
 
 logging:
     level: info

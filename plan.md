@@ -1,45 +1,60 @@
-# AddaRoom Premium Frontend Redesign Plan
+# AddaRoom Plan
 
-## Scope and implementation approach
+Current-state plan. (This file previously held a stale frontend-redesign
+brief mandating a lime `#BBFB2B` identity; that direction was superseded
+by the neon cyan/violet identity now in code and the brief is retired.)
 
-AddaRoom remains the existing Next.js 15 / React 19 application. This work is frontend-only: preserve API routes, Drizzle schemas, session storage, LiveKit connection lifecycle, data-channel payloads, and all existing room controls. The implementation will refresh the visual system and presentation layers in place rather than introducing a replacement app.
+## Product
 
-The first pass targets `src/app/page.tsx` for the landing page and animated product demonstration, `src/app/globals.css` for the shared visual language and motion primitives, and the existing modal/join/room chrome classes for consistent surfaces. Existing avatar assets are reused. The real room view continues to render the existing `ParticipantGrid`, `MediaStage`, `ChatPanel`, `RoomControlBar`, drawers, and dialogs.
+Registration-free private hangout rooms for 2–6 friends: voice/video,
+screen sharing with a floating chat overlay, a synchronized media queue
+(YouTube / direct HTTPS media), reactions, and server-authorized host
+controls including an optional room password. No accounts, no tracking,
+free-first infrastructure.
 
-## Project structure
+## Brand
 
-- `src/app/page.tsx`: landing page, create-room entry, join-code entry, and product demonstration.
-- `src/app/join/[code]/page.tsx`: room lookup and real join flow.
-- `src/app/room/[code]/page.tsx`: persisted session resume and LiveKit token handoff.
-- `src/components/room-view.tsx`: live room orchestration; behavior remains unchanged.
-- `src/components/media/*`: participant tiles and screen-share stage; behavior remains unchanged.
-- `src/components/chat/*`: ephemeral chat and screen-share overlay; behavior remains unchanged.
-- `src/components/create-room-modal.tsx`, `join-room-card.tsx`: real form flows with refreshed presentation.
-- `src/components/ui/animated-background.tsx`: ambient layered background primitive.
-- `src/lib`, `src/server`: validation, sessions, data channels, database, and LiveKit integration; no redesign changes required.
-- `public/avatars/*`: existing custom avatar catalog reused by UI and demo.
+- Dark background, warm-white primary text, muted grey secondary text.
+- Neon cyan `#27dfff` (primary) / violet `#a855f7` (secondary) accents,
+  glassy dark surfaces, soft borders, restrained glow.
+- Illustrated SVG avatar catalog; respect `prefers-reduced-motion`,
+  comfortable touch targets, and readable contrast.
 
-## Design direction
+## Architecture (summary)
 
-Three candidate directions were considered: **Cinematic Signal** (0.72), **Lime Terminal Lounge** (0.06), and **Soft Neon Arcade** (0.04). Chosen direction: **Cinematic Signal**.
+- Next.js 15 / React 19 / TypeScript / Tailwind on Vercel Hobby.
+- LiveKit (Cloud Build free tier, or self-hosted via Docker Compose) as
+  the WebRTC SFU; chat/reactions/typing travel over data channels and are
+  not persisted.
+- PostgreSQL (Supabase Free) via Drizzle ORM for room/participant
+  metadata, capacity enforcement with row locks, bcrypt room-password
+  hashes, session-secret hashes, and the media queue.
+- LiveKit access tokens are minted server-side with a **2-hour TTL** and
+  role-scoped permissions.
+- Single `next.config.mjs` sends CSP + security headers;
+  `Permissions-Policy` limits camera/microphone/display-capture to the
+  app origin.
 
-- **Design Movement:** premium dark social product with cinematic SaaS restraint and subtle broadcast-console cues.
-- **Core Principles:** intentional depth, high-contrast hierarchy, motion that explains state, and calm surfaces around live content.
-- **Color Philosophy:** black is the room; warm white carries trust and readability; AddaRoom lime marks action and live presence; emerald is reserved for ambient atmosphere and healthy connection states.
-- **Layout Paradigm:** editorial landing page with an offset, framed product stage; in-room UI remains utility-first with strong edge rails and a calm central canvas.
-- **Signature Elements:** lime signal line, glassy command surfaces, and tiny live-status pulses.
-- **Interaction Philosophy:** every hover, press, entry, and state change should feel like a signal being acknowledged, never like decoration competing with the task.
-- **Animation:** CSS transforms/opacity, staggered product-demo steps, 20–40 second ambient movement, and reduced-motion fallbacks. No heavy video or WebGL.
-- **Typography System:** system sans stack with tight display tracking for headings, generous body leading, and tabular/monospace accents only for room codes and metrics.
-- **Brand Essence:** private digital living room for small friend groups; intimate, capable, and alive.
-- **Brand Voice:** direct, warm, and quietly confident. Example lines: “Your people are one code away.” and “Make space for the good kind of noise.”
-- **Wordmark & Logo:** retain the existing AddaRoom mark and lime signal motif rather than replacing brand assets.
-- **Signature Brand Color:** `#BBFB2B` AddaRoom lime.
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/SECURITY.md](docs/SECURITY.md).
 
-## Material constraints
+## Deployment modes
 
-Do not modify `.env.local`, secrets, backend schemas, authentication, API contracts, or LiveKit logic. Do not commit, push, deploy, or publish. Keep keyboard focus, touch targets, contrast, responsive widths from 320px through desktop, and `prefers-reduced-motion` support. Use only existing dependencies and assets unless a concrete gap appears.
+1. **Managed free tiers (primary)**: Vercel + Supabase + LiveKit Cloud —
+   see docs/PRODUCTION_DEPLOYMENT.md and docs/VERCEL_FREE_DEPLOYMENT.md.
+2. **Self-hosted VM (optional)**: Docker Compose + Caddy, generated
+   secrets only, no defaults — see docs/SELF_HOSTING.md.
 
-## Delivery shape
+## Roadmap
 
-Implement the landing/demo and shared visual system first, then harmonize create/join and room chrome. Validate with the existing Vitest suite, TypeScript/build checks, and a local browser smoke test where available. Report code checks separately from browser/device checks.
+See [TODO.md](TODO.md). Headlines: two-device E2E verification, live
+Postgres integration tests, retention/cleanup verification, lint-warning
+burn-down, accessibility pass, staged dependency majors.
+
+## Working agreements
+
+- Node ≥ 20, pnpm pinned via `packageManager` (corepack).
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` green before
+  merging; distinguish code checks from browser/device checks in PRs.
+- Never commit secrets; production must fail closed without real
+  `DATABASE_URL`, LiveKit credentials, and `RATE_LIMIT_SECRET`.

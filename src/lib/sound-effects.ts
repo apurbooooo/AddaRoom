@@ -21,7 +21,9 @@ function readBoolean(key: string, fallback: boolean): boolean {
 function readVolume(): number {
   if (typeof window === "undefined") return 0.7;
   try {
-    const value = Number(localStorage.getItem(VOLUME_KEY));
+    const raw = localStorage.getItem(VOLUME_KEY);
+    if (raw === null) return 0.7;
+    const value = Number(raw);
     return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.7;
   } catch {
     return 0.7;

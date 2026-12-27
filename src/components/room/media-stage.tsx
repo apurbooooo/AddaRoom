@@ -36,11 +36,11 @@ export function MediaStage({
     return (
       <div className="w-full h-full flex flex-col items-center justify-center gap-4 text-center p-6">
         <div className="p-5 rounded-2xl bg-[#1a1a1a] border border-[#2a2a2a]">
-          <Tv className="w-10 h-10 text-gray-500" />
+          <Tv className="w-10 h-10 text-gray-300" />
         </div>
         <div>
           <p className="text-sm font-semibold text-gray-300">No media playing</p>
-          <p className="text-xs text-gray-600 mt-1">
+          <p className="text-xs text-gray-300 mt-1">
             {isHost ? "Add a YouTube video or media URL to start watching together" : "Ask the host to add media"}
           </p>
         </div>

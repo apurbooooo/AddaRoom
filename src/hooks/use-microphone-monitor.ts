@@ -46,6 +46,8 @@ export function useMicrophoneMonitor(track?: LocalAudioTrack | null): Microphone
     const data = new Uint8Array(analyser.frequencyBinCount);
     let frame = 0;
     let smoothed = 0;
+    let lastPublished = -1;
+    let lastPublishedAt = 0;
     const tick = () => {
       analyser.getByteTimeDomainData(data);
       let sum = 0;
@@ -55,7 +57,15 @@ export function useMicrophoneMonitor(track?: LocalAudioTrack | null): Microphone
       }
       const rms = Math.sqrt(sum / data.length);
       smoothed = smoothed * 0.78 + Math.min(1, rms * 3.2) * 0.22;
-      setLevel(Math.round(smoothed * 100));
+      // Publish at most ~10x/sec and only when the rounded level changed,
+      // so consumers do not re-render at animation-frame rate.
+      const nextLevel = Math.round(smoothed * 100);
+      const now = performance.now();
+      if (nextLevel !== lastPublished && now - lastPublishedAt >= 100) {
+        lastPublished = nextLevel;
+        lastPublishedAt = now;
+        setLevel(nextLevel);
+      }
       frame = requestAnimationFrame(tick);
     };
     void context.resume().catch(() => {});

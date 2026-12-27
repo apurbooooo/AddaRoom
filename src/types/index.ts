@@ -46,16 +46,25 @@ export interface PublicParticipant {
   isMutedByHost: boolean;
 }
 
+/**
+ * Minimal public room info returned by GET /api/rooms/[code].
+ * The endpoint no longer discloses the participant roster or host identity;
+ * `participants`/`hostName` are optional legacy fields that older responses
+ * may still carry and must not be relied on.
+ */
 export interface PublicRoomInfo {
-  id: string;
+  code: string;
+  /** Legacy alias of `code`, normalized client-side when absent. */
   roomCode: string;
   title: string;
   capacity: RoomCapacity;
   status: RoomStatus;
-  hostName: string;
   participantCount: number;
   hasPassword: boolean;
-  participants: PublicParticipant[];
+  createdAt?: string;
+  expiresAt?: string;
+  hostName?: string;
+  participants?: PublicParticipant[];
 }
 
 // Client Session Token saved in localStorage or cookie
@@ -67,6 +76,8 @@ export interface ClientSession {
   displayName: string;
   avatar: string;
   role: ParticipantRole;
+  /** Epoch ms after which the stored session must be dropped client-side. */
+  expiresAt?: number;
 }
 
 // LiveKit Realtime Data Packets
@@ -83,6 +94,8 @@ export interface ChatMessagePacket {
     senderName: string;
     text: string;
   };
+  /** Local-only delivery state; never trusted from the wire. */
+  deliveryStatus?: "sent" | "failed";
 }
 
 export interface ReactionPacket {
@@ -108,11 +121,27 @@ export interface HandRaisePacket {
   isRaised: boolean;
 }
 
+export interface HostCommandPayload {
+  locked?: boolean;
+  title?: string;
+  hasPassword?: boolean;
+  muted?: boolean;
+  canScreenShare?: boolean;
+  newHostId?: string;
+}
+
 export interface HostCommandPacket {
   type: "host_command";
-  action: "kick" | "mute" | "lock_state" | "room_ended" | "host_transferred";
+  action:
+    | "kick"
+    | "mute"
+    | "lock_state"
+    | "room_ended"
+    | "host_transferred"
+    | "title_changed"
+    | "password_state";
   targetParticipantId?: string;
-  payload?: any;
+  payload?: HostCommandPayload;
 }
 
 export type LiveKitDataPacket =
@@ -127,6 +156,11 @@ export interface NetworkTelemetryPacket {
   version: 1;
   rttMs: number | null;
   sentAt: number;
+  packetLossPercent?: number | null;
+  jitterMs?: number | null;
+  bitrateKbps?: number | null;
+  resolution?: string | null;
+  fps?: number | null;
 }
 
 export type ScreenShareQualityMode = "auto" | "high" | "high60" | "balanced" | "saver";

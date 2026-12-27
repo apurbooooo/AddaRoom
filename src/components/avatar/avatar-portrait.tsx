@@ -47,15 +47,18 @@ export function AvatarPortrait({
 
   return (
     <div
-      className={`relative inline-flex items-center justify-center rounded-full overflow-hidden bg-[#111] flex-shrink-0 ${ringClass} ${className}`}
+      className={`relative inline-flex items-center justify-center rounded-full overflow-hidden bg-gradient-to-br from-cyan-500/25 via-slate-700 to-violet-500/25 flex-shrink-0 ${ringClass} ${className}`}
       style={{ width: size, height: size }}
     >
+      <span aria-hidden="true" className="absolute inset-0 grid place-items-center text-white/70 font-bold" style={{ fontSize: Math.max(10, size * 0.38) }}>
+        {meta.label.charAt(0)}
+      </span>
       <Image
         src={meta.src}
         alt={alt ?? meta.alt}
         width={size}
         height={size}
-        className="w-full h-full object-cover"
+        className="relative w-full h-full object-cover"
         unoptimized
         priority={false}
       />

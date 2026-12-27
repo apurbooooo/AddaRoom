@@ -46,5 +46,20 @@ export function useAudioPlayback(room: Room | undefined) {
     }
   }, [room]);
 
+  // If autoplay is blocked, the first user gesture anywhere retries playback
+  // so the banner only lingers when audio is genuinely still blocked.
+  useEffect(() => {
+    if (!room || canPlayAudio) return;
+    const unlock = () => {
+      void startAudio();
+    };
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [room, canPlayAudio, startAudio]);
+
   return { canPlayAudio, startAudio };
 }

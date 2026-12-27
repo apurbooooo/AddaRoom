@@ -183,9 +183,11 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
       const targetTrack = overrideTrack ?? getLocalMicrophoneTrack();
       if (!targetTrack) {
-        // Requirement 9: Do not falsely display Krisp ON unless the processor is successfully attached and enabled.
+        // Preference stays requested (krispRequestedRef) so Krisp reapplies
+        // automatically when the mic is unmuted again; state honestly shows
+        // "off" until the processor is actually attached.
         setKrispState("off");
-        setKrispErrorMessage("Please unmute your microphone to activate Krisp noise cancellation.");
+        setKrispErrorMessage("Krisp will turn on when you unmute your microphone.");
         return false;
       }
 
@@ -248,11 +250,12 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
   const toggleKrisp = useCallback(
     async (overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
-      if (krispState === "on") {
+      // Toggling while Krisp is on, loading, or requested-but-waiting-for-mic
+      // turns the preference off; otherwise it turns it on.
+      if (krispState === "on" || krispState === "loading" || (krispRequestedRef.current && krispState === "off")) {
         return await setKrispEnabled(false, overrideTrack);
-      } else {
-        return await setKrispEnabled(true, overrideTrack);
       }
+      return await setKrispEnabled(true, overrideTrack);
     },
     [krispState, setKrispEnabled]
   );
@@ -262,6 +265,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       if (!krispRequestedRef.current) return;
       const targetTrack = track ?? getLocalMicrophoneTrack();
       if (!targetTrack) {
+        // Keep the preference; it reapplies on the next mic publish.
         setKrispState("off");
         setKrispErrorMessage("Krisp is waiting for an active microphone.");
         return;
@@ -326,7 +330,9 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     isBrowserProcessingSupported,
     setNoiseEnabled,
     toggleNoise,
-    label: isNoiseEnabled ? "Noise Reduction On" : "Noise Reduction Off",
+    label: isNoiseEnabled
+      ? "Noise suppression on (echo cancellation and auto-gain always on)"
+      : "Noise suppression off (echo cancellation and auto-gain stay on)",
     krispState,
     isKrispSupported,
     krispErrorMessage,

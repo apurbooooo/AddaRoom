@@ -5,6 +5,28 @@ import { CornerDownRight, MessageSquare, Send, Smile, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 
+export const MAX_CHAT_MESSAGE_CHARS = 2000;
+const MAX_RENDERED_MESSAGES = 300;
+
+/** Render text with https:// links only; everything else stays plain text. */
+function renderMessageText(text: string): React.ReactNode[] {
+    const parts = text.split(/(https:\/\/[^\s]+)/g);
+    return parts.map((part, index) => {
+        if (!part.startsWith("https://")) return <React.Fragment key={index}>{part}</React.Fragment>;
+        const trailing = part.match(/[).,!?;:'"]+$/)?.[0] ?? "";
+        const url = trailing ? part.slice(0, -trailing.length) : part;
+        let valid = false;
+        try { valid = new URL(url).protocol === "https:"; } catch { valid = false; }
+        if (!valid) return <React.Fragment key={index}>{part}</React.Fragment>;
+        return (
+            <React.Fragment key={index}>
+                <a href={url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 break-all">{url}</a>
+                {trailing}
+            </React.Fragment>
+        );
+    });
+}
+
 interface ChatPanelProps {
     isOpen: boolean;
     onClose: () => void;
@@ -32,19 +54,52 @@ export function ChatPanel({
     const [replyingTo, setReplyingTo] = useState<ChatMessagePacket | null>(null);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const nearBottomRef = useRef(true);
+    const typingActiveRef = useRef(false);
+    const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const onSendTypingRef = useRef(onSendTyping);
+    onSendTypingRef.current = onSendTyping;
 
-    // Auto-scroll when new messages arrive
+    const stopTyping = () => {
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+        if (typingActiveRef.current) {
+            typingActiveRef.current = false;
+            onSendTypingRef.current(false);
+        }
+    };
+
+    useEffect(() => () => {
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+        if (typingActiveRef.current) onSendTypingRef.current(false);
+    }, []);
+
+    // Scroll only when the reader is already near the bottom (or sent the
+    // latest message) so reading history is never hijacked.
     useEffect(() => {
-        if (isOpen) {
+        if (!isOpen) return;
+        const last = messages[messages.length - 1];
+        if (nearBottomRef.current || last?.senderId === currentParticipantId) {
             messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
         }
-    }, [messages, isOpen]);
+    }, [messages, isOpen, currentParticipantId]);
 
-    // Handle typing debounce
+    // Typing: notify once when typing starts, then debounce the stop signal.
     const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        setInputText(e.target.value);
-        onSendTyping(e.target.value.length > 0);
+        const value = e.target.value.slice(0, MAX_CHAT_MESSAGE_CHARS);
+        setInputText(value);
+        if (!value.trim()) {
+            stopTyping();
+            return;
+        }
+        if (!typingActiveRef.current) {
+            typingActiveRef.current = true;
+            onSendTyping(true);
+        }
+        if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = setTimeout(stopTyping, 1500);
     };
 
     const handleSend = () => {
@@ -59,10 +114,10 @@ export function ChatPanel({
               }
             : undefined;
 
-        onSendMessage(text, replyData);
+        onSendMessage(text.slice(0, MAX_CHAT_MESSAGE_CHARS), replyData);
         setInputText("");
         setReplyingTo(null);
-        onSendTyping(false);
+        stopTyping();
         setShowEmojiPicker(false);
         if (textareaRef.current) {
             textareaRef.current.style.height = "auto";
@@ -77,7 +132,7 @@ export function ChatPanel({
     };
 
     const addEmoji = (emoji: string) => {
-        setInputText(prev => prev + emoji);
+        setInputText(prev => (prev + emoji).slice(0, MAX_CHAT_MESSAGE_CHARS));
         setShowEmojiPicker(false);
         textareaRef.current?.focus();
     };
@@ -93,13 +148,10 @@ export function ChatPanel({
     return (
         <div className={containerClasses}>
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3.5 border-b border-[#252525] bg-[#0b0b0b]/95 backdrop-blur-sm">
+            <div className={`flex items-center justify-between px-4 py-3.5 border-b border-[#252525] bg-[#0b0b0b]/95 backdrop-blur-sm ${isEmbedded ? "max-lg:hidden" : ""}`}>
                 <div className="flex items-center gap-2">
                     <MessageSquare className="w-5 h-5 text-brand" />
-                    <h2 className="font-bold text-white text-sm">Room Chat</h2>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-[#1a1a1a] text-gray-300 font-medium">
-                        {messages.length}
-                    </span>
+                    <h2 className="font-bold text-white text-sm">Messages ({messages.length})</h2>
                 </div>
                 <button
                     onClick={onClose}
@@ -111,19 +163,19 @@ export function ChatPanel({
             </div>
 
             {/* Messages Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3.5" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room messages">
+            <div ref={scrollRef} onScroll={() => { const el = scrollRef.current; if (el) nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }} className="flex-1 overflow-y-auto p-4 space-y-3.5" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room messages">
                 {messages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
+                    <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-300">
                         <div className="w-12 h-12 rounded-2xl bg-[#151515] border border-[#292929] flex items-center justify-center mb-3 text-brand">
                             <MessageSquare className="w-6 h-6" />
                         </div>
                         <p className="text-sm font-semibold text-slate-400">No messages yet</p>
-                        <p className="text-xs text-slate-500 mt-1">
+                        <p className="text-xs text-slate-300 mt-1">
                             Say hello! Messages stay private and ephemeral to this session.
                         </p>
                     </div>
                 ) : (
-                    messages.map(msg => {
+                    messages.slice(-MAX_RENDERED_MESSAGES).map(msg => {
                         const isMe = msg.senderId === currentParticipantId;
                         const timeStr = new Date(msg.timestamp).toLocaleTimeString([], {
                             hour: "2-digit",
@@ -135,7 +187,7 @@ export function ChatPanel({
                                 {/* Reply reference preview */}
                                 {msg.replyTo && (
                                     <div className="flex items-center gap-1 text-[11px] text-slate-400 mb-0.5 px-2">
-                                        <CornerDownRight className="w-3 h-3 text-slate-500" />
+                                        <CornerDownRight className="w-3 h-3 text-slate-300" />
                                         <span>replying to {msg.replyTo.senderName}:</span>
                                         <span className="italic truncate max-w-[140px]">
                                             &quot;{msg.replyTo.text}&quot;
@@ -158,17 +210,18 @@ export function ChatPanel({
                                             <span className="text-xs font-semibold text-slate-300">
                                                 {isMe ? "You" : msg.senderName}
                                             </span>
-                                            <span className="text-[10px] text-slate-500">{timeStr}</span>
+                                            <span className="text-[10px] text-slate-300">{timeStr}</span>
+                                            {msg.deliveryStatus === "failed" && (<span className="text-[10px] font-semibold text-red-400" role="alert">Not delivered</span>)}
                                         </div>
 
                                         <div
-                                            className={`group relative px-3 py-2 rounded-2xl text-xs break-words shadow-sm ${
+                                            className={`group relative px-3 py-2 rounded-2xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm ${
                                                 isMe
                                                     ? "bg-brand text-black rounded-tr-none"
                                                     : "bg-[#1a1a1a] border border-[#303030] text-gray-100 rounded-tl-none"
                                             }`}
                                         >
-                                            <span>{msg.text}</span>
+                                            <span>{renderMessageText(msg.text)}</span>
 
                                             {/* Reply button on hover */}
                                             <button
@@ -206,7 +259,7 @@ export function ChatPanel({
                         <span className="font-semibold text-violet-300">{replyingTo.senderName}:</span>
                         <span className="truncate italic text-violet-200">{replyingTo.text}</span>
                     </div>
-                    <button onClick={() => setReplyingTo(null)} className="p-1 hover:text-white rounded">
+                    <button onClick={() => setReplyingTo(null)} aria-label="Cancel reply" className="min-w-11 min-h-11 grid place-items-center hover:text-white rounded">
                         <X className="w-3.5 h-3.5" />
                     </button>
                 </div>
@@ -218,6 +271,8 @@ export function ChatPanel({
                     {quickEmojis.map(e => (
                         <button
                             key={e}
+                            type="button"
+                            aria-label={`Insert emoji ${e}`}
                             onClick={() => addEmoji(e)}
                             className="text-lg p-1.5 rounded-lg hover:bg-slate-800 transition-transform active:scale-125"
                         >
@@ -232,30 +287,40 @@ export function ChatPanel({
                 <div className="flex items-end gap-2 bg-black border border-[#303030] rounded-xl p-1.5 focus-within:border-brand transition-colors">
                     <button
                         type="button"
+                        aria-label="Insert emoji"
+                        aria-expanded={showEmojiPicker}
                         onClick={() => setShowEmojiPicker(prev => !prev)}
-                        className="p-2 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-800/60 transition-colors"
+                        className="min-w-11 min-h-11 grid place-items-center text-slate-300 hover:text-slate-100 rounded-lg hover:bg-slate-800/60 transition-colors"
                     >
                         <Smile className="w-4 h-4" />
                     </button>
 
                     <textarea
                         ref={textareaRef}
+                        aria-label="Chat message"
+                        maxLength={MAX_CHAT_MESSAGE_CHARS}
                         rows={1}
                         value={inputText}
                         onChange={handleInputChange}
                         onKeyDown={handleKeyDown}
                         placeholder="Send message to room..."
-                        className="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none resize-none max-h-28 py-1.5"
+                        className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none resize-none max-h-28 py-1.5"
                     />
 
                     <button
                         type="button"
+                        aria-label="Send message"
                         onClick={handleSend}
                         disabled={!inputText.trim()}
                         className="min-w-11 min-h-11 grid place-items-center rounded-lg bg-brand hover:bg-cyan-300 text-black disabled:opacity-40 disabled:hover:bg-brand transition-colors"
                     >
                         <Send className="w-4 h-4" />
                     </button>
+                </div>
+                <div className="mt-1 flex justify-end">
+                    <span className={`text-[10px] ${inputText.length >= MAX_CHAT_MESSAGE_CHARS ? "text-rose-300" : "text-slate-300"}`} aria-live="polite">
+                        {inputText.length}/{MAX_CHAT_MESSAGE_CHARS}
+                    </span>
                 </div>
             </div>
         </div>

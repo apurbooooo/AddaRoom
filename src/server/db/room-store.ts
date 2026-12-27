@@ -2,8 +2,6 @@ import {
   RoomModel,
   ParticipantModel,
   RoomCapacity,
-  RoomStatus,
-  ParticipantRole,
 } from "@/types";
 import { generateSecureId, hashSessionSecret, verifySessionSecret } from "@/lib/crypto";
 import { DEFAULT_AVATAR_ID } from "@/lib/avatar-catalog";
@@ -22,11 +20,24 @@ export interface JoinRoomInput {
   displayName: string;
   avatar?: string;
   sessionSecret: string;
+  /**
+   * Plaintext room password (if any). Verified INSIDE the join
+   * transaction/lock, after locked/full checks, so it cannot be raced
+   * against a password change and bcrypt is not paid for locked/full rooms.
+   */
+  password?: string;
 }
 
 export interface JoinRoomResult {
   room: RoomModel;
   participant: ParticipantModel;
+}
+
+export interface LeaveRoomResult {
+  roomId: string | null;
+  roomCode: string | null;
+  /** Set when the leaving participant was host and someone was promoted. */
+  promotedParticipantId: string | null;
 }
 
 export interface IRoomStore {
@@ -36,9 +47,10 @@ export interface IRoomStore {
   getRoomById(roomId: string): Promise<RoomModel | null>;
   getActiveParticipants(roomId: string): Promise<ParticipantModel[]>;
   getParticipantById(participantId: string): Promise<ParticipantModel | null>;
+  getParticipantsByIds(participantIds: string[]): Promise<ParticipantModel[]>;
   joinRoom(roomId: string, input: JoinRoomInput): Promise<JoinRoomResult>;
   verifyParticipantSession(roomId: string, participantId: string, sessionSecret: string): Promise<ParticipantModel | null>;
-  leaveRoom(participantId: string): Promise<void>;
+  leaveRoom(participantId: string): Promise<LeaveRoomResult>;
   endRoom(roomId: string): Promise<void>;
   updateRoomLock(roomId: string, locked: boolean): Promise<RoomModel>;
   updateRoomTitle(roomId: string, title: string): Promise<RoomModel>;
@@ -48,10 +60,16 @@ export interface IRoomStore {
     participantId: string,
     permissions: { canScreenShare?: boolean; isMutedByHost?: boolean }
   ): Promise<ParticipantModel>;
-  /** Set (or clear) a bcrypt-hashed room password. Pass null/undefined to remove. */
+  /** Set (or clear) a bcrypt-hashed room password. Pass null to remove. */
   setRoomPassword(roomId: string, passwordHash: string | null): Promise<void>;
   /** Verify a plaintext password against the stored hash. Returns true if no password set (open room). */
   verifyRoomPassword(roomId: string, password: string | undefined): Promise<boolean>;
+  /**
+   * Delete expired rooms (cascading to participants/sessions/queue in
+   * Postgres) and stale rate-limit buckets. Returns purged room codes so
+   * callers can clean code-keyed stores (memory media queue).
+   */
+  purgeExpired(now?: Date): Promise<string[]>;
 }
 
 export class RoomFullError extends Error {
@@ -92,17 +110,56 @@ export class RoomPasswordError extends Error {
   }
 }
 
+export class RoomCodeCollisionError extends Error {
+  constructor(message = "Room code already in use") {
+    super(message);
+    this.name = "RoomCodeCollisionError";
+  }
+}
+
+export class DuplicateDisplayNameError extends Error {
+  constructor(message = "Someone in this room already uses that display name. Please choose another.") {
+    super(message);
+    this.name = "DuplicateDisplayNameError";
+  }
+}
+
+export function normalizeDisplayName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** Shared password verification: trims input (matching how passwords are set). */
+export async function verifyPasswordAgainstHash(
+  hash: string | null,
+  password: string | undefined,
+): Promise<boolean> {
+  if (!hash) return true; // no password set — open room
+  const trimmed = password?.trim();
+  if (!trimmed) return false; // password required but not provided
+  return bcrypt.compare(trimmed, hash);
+}
+
+export function assertRoomJoinableState(room: Pick<RoomModel, "status" | "expiresAt">): void {
+  if (room.status === "ended") throw new RoomEndedError();
+  if (room.expiresAt.getTime() <= Date.now()) throw new RoomEndedError("Room has expired");
+  if (room.status === "locked") throw new RoomLockedError();
+}
+
+export function assertRoomMutableState(room: Pick<RoomModel, "status" | "expiresAt">): void {
+  if (room.status === "ended") throw new RoomEndedError();
+  if (room.expiresAt.getTime() <= Date.now()) throw new RoomEndedError("Room has expired");
+}
+
 /**
- * MemoryRoomStore: High performance in-memory store for development, testing,
- * and zero-dependency environments.
+ * MemoryRoomStore: in-memory store for development and testing.
+ * All check-then-act sequences run in one synchronous turn (no awaits
+ * between check and mutation) so concurrent calls cannot interleave.
  */
 export class MemoryRoomStore implements IRoomStore {
   private rooms: Map<string, RoomModel> = new Map();
   private participants: Map<string, ParticipantModel> = new Map();
   private rateLimitBuckets = new Map<string, { startedAt: number; hits: number }>();
   private rateLimitOperations = 0;
-  /** roomId → bcrypt hash */
-  private roomPasswords = new Map<string, string>();
 
   async consumeRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
     const now = Date.now();
@@ -121,6 +178,10 @@ export class MemoryRoomStore implements IRoomStore {
   }
 
   async createRoom(input: CreateRoomInput): Promise<{ room: RoomModel; hostParticipant: ParticipantModel }> {
+    const roomCode = input.roomCode.toLowerCase().trim();
+    for (const existing of this.rooms.values()) {
+      if (existing.roomCode === roomCode) throw new RoomCodeCollisionError();
+    }
     const roomId = generateSecureId("rm");
     const hostId = generateSecureId("part");
     const now = new Date();
@@ -128,14 +189,14 @@ export class MemoryRoomStore implements IRoomStore {
 
     const room: RoomModel = {
       id: roomId,
-      roomCode: input.roomCode.toLowerCase().trim(),
+      roomCode,
       title: input.title.trim(),
       capacity: input.capacity,
       status: "active",
       hostParticipantId: hostId,
       roomPasswordHash: null,
       createdAt: now,
-      expiresAt: expiresAt,
+      expiresAt,
       settings: {
         allowScreenShare: true,
         allowChat: true,
@@ -144,7 +205,7 @@ export class MemoryRoomStore implements IRoomStore {
 
     const hostParticipant: ParticipantModel = {
       id: hostId,
-      roomId: roomId,
+      roomId,
       displayName: input.hostName.trim(),
       avatar: input.hostAvatar || DEFAULT_AVATAR_ID,
       role: "host",
@@ -159,7 +220,7 @@ export class MemoryRoomStore implements IRoomStore {
     this.rooms.set(room.id, room);
     this.participants.set(hostParticipant.id, hostParticipant);
 
-    return { room, hostParticipant };
+    return { room: { ...room }, hostParticipant: { ...hostParticipant } };
   }
 
   async getRoomByCode(roomCode: string): Promise<RoomModel | null> {
@@ -184,6 +245,7 @@ export class MemoryRoomStore implements IRoomStore {
         list.push({ ...p });
       }
     }
+    list.sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime());
     return list;
   }
 
@@ -192,38 +254,58 @@ export class MemoryRoomStore implements IRoomStore {
     return p ? { ...p } : null;
   }
 
-  async joinRoom(roomId: string, input: JoinRoomInput): Promise<JoinRoomResult> {
-    const room = this.rooms.get(roomId);
-    if (!room) {
-      throw new Error("Room not found");
-    }
-    if (room.status === "ended") {
-      throw new RoomEndedError();
-    }
-    if (room.expiresAt.getTime() <= Date.now()) {
-      room.status = "ended";
-      throw new RoomEndedError("Room has expired");
-    }
-    if (room.status === "locked") {
-      throw new RoomLockedError();
-    }
+  async getParticipantsByIds(participantIds: string[]): Promise<ParticipantModel[]> {
+    return participantIds
+      .map((id) => this.participants.get(id))
+      .filter((p): p is ParticipantModel => !!p)
+      .map((p) => ({ ...p }));
+  }
 
-    // Keep the check and insert in one synchronous turn so concurrent joins
-    // cannot both observe the same free slot in this process-local store.
+  /** Synchronous join preconditions: state, capacity, duplicate name. */
+  private assertCanJoin(room: RoomModel, displayName: string): void {
+    assertRoomJoinableState(room);
     let activeCount = 0;
+    const wanted = normalizeDisplayName(displayName);
     for (const participant of this.participants.values()) {
-      if (participant.roomId === roomId && participant.leftAt === null) activeCount++;
+      if (participant.roomId !== room.id || participant.leftAt !== null) continue;
+      activeCount++;
+      if (normalizeDisplayName(participant.displayName) === wanted) {
+        throw new DuplicateDisplayNameError();
+      }
     }
     if (activeCount >= room.capacity) {
       throw new RoomFullError(`Room has reached maximum capacity of ${room.capacity}`);
     }
+  }
+
+  async joinRoom(roomId: string, input: JoinRoomInput): Promise<JoinRoomResult> {
+    const room = this.rooms.get(roomId);
+    if (!room) throw new Error("Room not found");
+
+    // Locked/full/duplicate checks BEFORE paying bcrypt cost.
+    this.assertCanJoin(room, input.displayName);
+
+    if (room.roomPasswordHash) {
+      const trimmed = input.password?.trim();
+      if (!trimmed) throw new RoomPasswordError("PASSWORD_REQUIRED");
+      const ok = await bcrypt.compare(trimmed, room.roomPasswordHash);
+      if (!ok) throw new RoomPasswordError("WRONG_PASSWORD");
+      // The await above is an interleaving point: re-validate everything
+      // (state, capacity, name, and that the password hash did not change
+      // under us) in one synchronous turn before inserting.
+      const current = this.rooms.get(roomId);
+      if (!current) throw new Error("Room not found");
+      this.assertCanJoin(current, input.displayName);
+      if (current.roomPasswordHash !== room.roomPasswordHash) {
+        // Password changed mid-join; require a fresh attempt.
+        throw new RoomPasswordError("WRONG_PASSWORD");
+      }
+    }
 
     const now = new Date();
-    const participantId = generateSecureId("part");
-
     const participant: ParticipantModel = {
-      id: participantId,
-      roomId: roomId,
+      id: generateSecureId("part"),
+      roomId,
       displayName: input.displayName.trim(),
       avatar: input.avatar || DEFAULT_AVATAR_ID,
       role: "member",
@@ -235,7 +317,7 @@ export class MemoryRoomStore implements IRoomStore {
       isMutedByHost: false,
     };
 
-    this.participants.set(participantId, participant);
+    this.participants.set(participant.id, participant);
     return { room: { ...room }, participant: { ...participant } };
   }
 
@@ -252,8 +334,7 @@ export class MemoryRoomStore implements IRoomStore {
     const room = this.rooms.get(roomId);
     if (!room || room.status === "ended" || room.expiresAt.getTime() <= Date.now()) return null;
 
-    const valid = verifySessionSecret(sessionSecret, p.sessionSecretHash);
-    if (!valid) {
+    if (!verifySessionSecret(sessionSecret, p.sessionSecretHash)) {
       return null;
     }
 
@@ -261,32 +342,42 @@ export class MemoryRoomStore implements IRoomStore {
     return { ...p };
   }
 
-  async leaveRoom(participantId: string): Promise<void> {
+  async leaveRoom(participantId: string): Promise<LeaveRoomResult> {
     const p = this.participants.get(participantId);
-    if (!p) return;
-    p.leftAt = new Date();
-
-    // If host leaves, can auto-promote oldest active participant
+    if (!p) return { roomId: null, roomCode: null, promotedParticipantId: null };
     const room = this.rooms.get(p.roomId);
-    if (room && room.hostParticipantId === participantId && room.status === "active") {
-      const remaining = await this.getActiveParticipants(room.id);
-      if (remaining.length > 0) {
-        // Promote next participant to host
-        remaining.sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime());
-        const nextHost = this.participants.get(remaining[0].id);
-        if (nextHost) {
-          nextHost.role = "host";
-          room.hostParticipantId = nextHost.id;
-        }
+    const wasActive = p.leftAt === null;
+    if (wasActive) p.leftAt = new Date();
+
+    let promotedParticipantId: string | null = null;
+    // Host leaving promotes the oldest remaining participant — including in
+    // locked rooms (a locked room still needs a host to unlock/end it).
+    if (
+      wasActive && room && room.hostParticipantId === participantId &&
+      room.status !== "ended" && room.expiresAt.getTime() > Date.now()
+    ) {
+      p.role = "member";
+      const remaining = [...this.participants.values()]
+        .filter((candidate) => candidate.roomId === room.id && candidate.leftAt === null)
+        .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime() || a.id.localeCompare(b.id));
+      const nextHost = remaining[0];
+      if (nextHost) {
+        nextHost.role = "host";
+        room.hostParticipantId = nextHost.id;
+        promotedParticipantId = nextHost.id;
+      } else {
+        room.hostParticipantId = null;
       }
     }
+
+    return { roomId: p.roomId, roomCode: room?.roomCode ?? null, promotedParticipantId };
   }
 
   async endRoom(roomId: string): Promise<void> {
     const room = this.rooms.get(roomId);
-    if (!room) return;
+    if (!room) throw new Error("Room not found");
+    if (room.status === "ended") throw new RoomEndedError();
     room.status = "ended";
-    // Mark all active participants as left
     for (const p of this.participants.values()) {
       if (p.roomId === roomId && p.leftAt === null) {
         p.leftAt = new Date();
@@ -297,6 +388,8 @@ export class MemoryRoomStore implements IRoomStore {
   async updateRoomLock(roomId: string, locked: boolean): Promise<RoomModel> {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error("Room not found");
+    // Guard: an ended/expired room must never flip back to active/locked.
+    assertRoomMutableState(room);
     room.status = locked ? "locked" : "active";
     return { ...room };
   }
@@ -304,6 +397,7 @@ export class MemoryRoomStore implements IRoomStore {
   async updateRoomTitle(roomId: string, title: string): Promise<RoomModel> {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error("Room not found");
+    assertRoomMutableState(room);
     room.title = title.trim();
     return { ...room };
   }
@@ -311,29 +405,26 @@ export class MemoryRoomStore implements IRoomStore {
   async transferHost(roomId: string, newHostParticipantId: string): Promise<void> {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error("Room not found");
+    assertRoomMutableState(room);
 
     const target = this.participants.get(newHostParticipantId);
     if (!target || target.roomId !== roomId || target.leftAt !== null) {
       throw new Error("Target participant not active in room");
     }
 
-    // Demote current host
-    if (room.hostParticipantId) {
+    if (room.hostParticipantId && room.hostParticipantId !== newHostParticipantId) {
       const oldHost = this.participants.get(room.hostParticipantId);
-      if (oldHost) {
-        oldHost.role = "member";
-      }
+      if (oldHost) oldHost.role = "member";
     }
-
-    // Promote new host
     target.role = "host";
     room.hostParticipantId = newHostParticipantId;
   }
 
   async kickParticipant(participantId: string): Promise<void> {
     const p = this.participants.get(participantId);
-    if (!p) return;
+    if (!p || p.leftAt !== null) return;
     p.leftAt = new Date();
+    p.role = "member";
   }
 
   async updateParticipantPermissions(
@@ -341,7 +432,10 @@ export class MemoryRoomStore implements IRoomStore {
     permissions: { canScreenShare?: boolean; isMutedByHost?: boolean }
   ): Promise<ParticipantModel> {
     const p = this.participants.get(participantId);
-    if (!p) throw new Error("Participant not found");
+    if (!p || p.leftAt !== null) throw new Error("Participant not found");
+    const room = this.rooms.get(p.roomId);
+    if (!room) throw new Error("Room not found");
+    assertRoomMutableState(room);
     if (typeof permissions.canScreenShare === "boolean") {
       p.canScreenShare = permissions.canScreenShare;
     }
@@ -354,20 +448,32 @@ export class MemoryRoomStore implements IRoomStore {
   async setRoomPassword(roomId: string, passwordHash: string | null): Promise<void> {
     const room = this.rooms.get(roomId);
     if (!room) throw new Error("Room not found");
+    assertRoomMutableState(room);
     room.roomPasswordHash = passwordHash;
-    if (passwordHash) {
-      this.roomPasswords.set(roomId, passwordHash);
-    } else {
-      this.roomPasswords.delete(roomId);
-    }
   }
 
   async verifyRoomPassword(roomId: string, password: string | undefined): Promise<boolean> {
     const room = this.rooms.get(roomId);
     if (!room) return false;
-    const hash = room.roomPasswordHash;
-    if (!hash) return true; // no password set — open room
-    if (!password) return false; // password required but not provided
-    return bcrypt.compare(password, hash);
+    return verifyPasswordAgainstHash(room.roomPasswordHash, password);
+  }
+
+  async purgeExpired(now = new Date()): Promise<string[]> {
+    const purgedCodes: string[] = [];
+    for (const room of [...this.rooms.values()]) {
+      if (room.expiresAt.getTime() <= now.getTime()) {
+        purgedCodes.push(room.roomCode);
+        this.rooms.delete(room.id);
+        for (const p of [...this.participants.values()]) {
+          if (p.roomId === room.id) this.participants.delete(p.id);
+        }
+      }
+    }
+    for (const [key, bucket] of this.rateLimitBuckets) {
+      if (now.getTime() - bucket.startedAt >= 15 * 60 * 1000) {
+        this.rateLimitBuckets.delete(key);
+      }
+    }
+    return purgedCodes;
   }
 }
