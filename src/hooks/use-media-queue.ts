@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Room } from "livekit-client";
 import { MediaQueueItem } from "@/types";
 import { projectedPlaybackTime } from "@/lib/media-sync";
+import { fetchWithTimeout, isFetchTimeoutError, pollDelayMs, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 interface UseMediaQueueOptions {
   room: Room | null;
@@ -45,7 +46,7 @@ interface UseMediaQueueReturn {
   canControlCurrentItem: boolean;
   lastError: string | null;
   clearError: () => void;
-  addItem: (item: Omit<MediaQueueItem, "id">) => void;
+  addItem: (item: Omit<MediaQueueItem, "id">) => Promise<boolean>;
   removeItem: (itemId: string) => void;
   play: () => void;
   pause: () => void;
@@ -127,28 +128,58 @@ export function useMediaQueue({
     }
   }, []);
 
-  const refresh = useCallback(async () => {
+  // In-flight guard + failure count: during a backend stall polls must
+  // neither pile up (one request per participant every 4s, each hanging)
+  // nor hammer the recovering server — cadence backs off instead.
+  const refreshInFlightRef = useRef(false);
+  const refreshFailuresRef = useRef(0);
+  const refresh = useCallback(async (): Promise<boolean> => {
+    if (refreshInFlightRef.current) return refreshFailuresRef.current === 0;
+    refreshInFlightRef.current = true;
     try {
-      const response = await fetch(endpoint, {
-        cache: "no-store",
-        headers: {
-          "x-addaroom-participant-id": localParticipantId,
-          "x-addaroom-session-secret": sessionSecret,
+      const response = await fetchWithTimeout(
+        endpoint,
+        {
+          cache: "no-store",
+          headers: {
+            "x-addaroom-participant-id": localParticipantId,
+            "x-addaroom-session-secret": sessionSecret,
+          },
         },
-      });
-      if (!response.ok) return;
+        POLL_TIMEOUT_MS,
+      );
+      if (!response.ok) {
+        refreshFailuresRef.current += 1;
+        return false;
+      }
       applySnapshot((await response.json()) as QueueSnapshot);
+      refreshFailuresRef.current = 0;
+      return true;
     } catch (error) {
+      refreshFailuresRef.current += 1;
       console.warn("[useMediaQueue] authoritative refresh failed", error);
+      return false;
+    } finally {
+      refreshInFlightRef.current = false;
     }
   }, [applySnapshot, endpoint, localParticipantId, sessionSecret]);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 4000);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = () => {
+      timer = window.setTimeout(() => void tick(), pollDelayMs(refreshFailuresRef.current));
+    };
+    const tick = async () => {
+      if (cancelled) return;
+      if (document.visibilityState === "visible") await refresh();
+      if (!cancelled) schedule();
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [refresh]);
 
   const canControl = useCallback(
@@ -166,7 +197,7 @@ export function useMediaQueue({
       const item = stateRef.current.queue.find((candidate) => candidate.id === itemId);
       if (item && !canControl(item)) return;
       try {
-        const response = await fetch(endpoint, {
+        const response = await fetchWithTimeout(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -202,16 +233,23 @@ export function useMediaQueue({
     [endpoint, canControl, refresh, localParticipantId, sessionSecret],
   );
 
+  // Dedupe identical adds while one is in flight: a slow response used to
+  // look like "nothing happened", inviting a second submit of the same link.
+  const addInFlightRef = useRef(new Set<string>());
   const addItem = useCallback(
-    async (item: Omit<MediaQueueItem, "id">) => {
+    async (item: Omit<MediaQueueItem, "id">): Promise<boolean> => {
+      const sourceType = item.type === "url" || item.type === "file" ? "direct" : item.type;
+      const dedupeKey = `${sourceType}:${item.src}`;
+      if (addInFlightRef.current.has(dedupeKey)) return false;
+      addInFlightRef.current.add(dedupeKey);
       try {
-        const response = await fetch(endpoint, {
+        const response = await fetchWithTimeout(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             ...auth,
             action: "add",
-            sourceType: item.type === "url" || item.type === "file" ? "direct" : item.type,
+            sourceType,
             sourceUrl: item.src,
             title: item.title,
           }),
@@ -219,18 +257,26 @@ export function useMediaQueue({
         if (response.ok) {
           setLastError(null);
           await refresh();
-        } else {
-          const data = await response.json().catch(() => null);
-          // API errors are { error: "SOME_CODE", code, message } — show the
-          // human message, never the raw code (users saw "INVALID_MEDIA_SOURCE").
-          setLastError(
-            typeof data?.message === "string" && data.message
-              ? data.message
-              : "Could not add that media to the queue. Check the link and try again.",
-          );
+          return true;
         }
-      } catch {
-        setLastError("Could not add that media. Check your connection.");
+        const data = await response.json().catch(() => null);
+        // API errors are { error: "SOME_CODE", code, message } — show the
+        // human message, never the raw code (users saw "INVALID_MEDIA_SOURCE").
+        setLastError(
+          typeof data?.message === "string" && data.message
+            ? data.message
+            : "Could not add that media to the queue. Check the link and try again.",
+        );
+        return false;
+      } catch (error) {
+        setLastError(
+          isFetchTimeoutError(error)
+            ? REQUEST_TIMEOUT_MESSAGE
+            : "Could not add that media. Check your connection.",
+        );
+        return false;
+      } finally {
+        addInFlightRef.current.delete(dedupeKey);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -242,7 +288,7 @@ export function useMediaQueue({
       const item = stateRef.current.queue.find((candidate) => candidate.id === itemId);
       if (!item || !canControl(item)) return;
       try {
-        const response = await fetch(`${endpoint}/${encodeURIComponent(itemId)}`, {
+        const response = await fetchWithTimeout(`${endpoint}/${encodeURIComponent(itemId)}`, {
           method: "DELETE",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(auth),

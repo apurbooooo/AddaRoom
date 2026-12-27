@@ -8,6 +8,7 @@ import { AnimatedBackground } from "@/components/ui/animated-background";
 import { ClientSession, PublicRoomInfo } from "@/types";
 import { clearRoomSession, getRoomSession } from "@/lib/session-storage";
 import { Loader2, AlertCircle, History, UserPlus } from "lucide-react";
+import { fetchWithTimeout, isFetchTimeoutError, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 function normalizeRoomInfo(data: unknown, code: string): PublicRoomInfo | null {
   if (!data || typeof data !== "object") return null;
@@ -56,7 +57,7 @@ export default function JoinRoomPage({
 
     const fetchRoom = async () => {
       try {
-        const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+        const res = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(code)}`, {}, POLL_TIMEOUT_MS);
         const data = await res.json().catch(() => null);
         if (cancelled) return;
         if (!res.ok) {
@@ -78,8 +79,14 @@ export default function JoinRoomPage({
           return;
         }
         setRoom(normalized);
-      } catch {
-        if (!cancelled) setError("Network error loading room. Check your connection and retry.");
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            isFetchTimeoutError(err)
+              ? REQUEST_TIMEOUT_MESSAGE
+              : "Network error loading room. Check your connection and retry.",
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

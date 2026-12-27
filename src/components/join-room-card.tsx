@@ -9,6 +9,7 @@ import { PreJoinPreview } from "@/components/pre-join-preview";
 import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
+import { fetchWithTimeout, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 // Minimal public room shape from GET /api/rooms/[code]; roomCode/hostName
 // are optional so the card works whether or not the API includes them.
@@ -74,7 +75,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
     setError(null);
 
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}/join`, {
+      const res = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(roomCode)}/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -105,7 +106,7 @@ export function JoinRoomCard({ room }: JoinRoomCardProps) {
       sessionStorage.setItem(`addaroom:join-media:${roomCode}`, JSON.stringify({ cameraEnabled, micEnabled }));
       router.push(`/room/${encodeURIComponent(roomCode)}`);
     } catch (err: any) {
-      setError(err?.message || "Failed to join room. Please try again.");
+      setError(isFetchTimeoutError(err) ? REQUEST_TIMEOUT_MESSAGE : err?.message || "Failed to join room. Please try again.");
       setLoading(false);
       submittingRef.current = false;
     }

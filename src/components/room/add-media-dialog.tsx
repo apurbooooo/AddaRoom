@@ -9,7 +9,7 @@ import { detectMediaSource } from "@/lib/media-source-validation";
 interface AddMediaDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onAddItem: (item: Omit<MediaQueueItem, "id">) => void;
+  onAddItem: (item: Omit<MediaQueueItem, "id">) => Promise<boolean>;
   localParticipantId: string;
   localDisplayName: string;
 }
@@ -29,16 +29,20 @@ export function AddMediaDialog({
   const [urlInput, setUrlInput] = useState("");
   const [urlTitle, setUrlTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const submittingRef = useRef(false);
   const modal = useModalDialog(isOpen, onClose);
 
   useEffect(() => {
-    if (isOpen) submittingRef.current = false;
+    if (isOpen) {
+      submittingRef.current = false;
+      setAdding(false);
+    }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (submittingRef.current) return;
     setError(null);
 
@@ -66,14 +70,23 @@ export function AddMediaDialog({
           : detected.sourceType === "soundcloud"
             ? "SoundCloud"
             : input.split("/").pop() || "Video";
+    // Stay open with a pending state until the server answers: closing
+    // instantly made a slow add look lost and invited duplicate submits.
     submittingRef.current = true;
-    onAddItem({
+    setAdding(true);
+    const added = await onAddItem({
       type: detected.sourceType === "direct" ? "url" : detected.sourceType,
       title: title || defaultTitle,
       src: detected.canonicalUrl,
       addedBy: localParticipantId,
       addedByName: localDisplayName,
     });
+    submittingRef.current = false;
+    setAdding(false);
+    if (!added) {
+      setError("That didn't go through. Check the link and try again.");
+      return;
+    }
     setYoutubeInput("");
     setYoutubeTitle("");
     setUrlInput("");
@@ -189,10 +202,11 @@ export function AddMediaDialog({
             YouTube links play in sync. Spotify and SoundCloud embeds play per person — everyone presses play in the player. Local files can&apos;t be queued; use screen sharing for those.
           </p>
           <button
-            onClick={handleAdd}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all min-h-[44px]"
+            onClick={() => void handleAdd()}
+            disabled={adding}
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all min-h-[44px] disabled:opacity-60 disabled:cursor-wait"
           >
-            <Plus className="w-4 h-4" /> Add to Queue
+            <Plus className="w-4 h-4" /> {adding ? "Adding…" : "Add to Queue"}
           </button>
         </div>
       </div>

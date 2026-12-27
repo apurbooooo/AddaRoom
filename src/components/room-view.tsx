@@ -49,6 +49,7 @@ import {
 } from "@/lib/room-connection-lifecycle";
 import { clearRoomSession, saveRoomSession } from "@/lib/session-storage";
 import { soundManager } from "@/lib/sound-effects";
+import { fetchWithTimeout, isFetchTimeoutError, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 import { selectIncomingMessages } from "@/lib/chat-notifications";
 import { RoomNotificationToast, RoomNotification } from "@/components/room/room-notification-toast";
 import { capRoomNotifications, getRoomNotificationExpiry } from "@/lib/room-notifications";
@@ -478,7 +479,7 @@ export function RoomView({
     // a host action's own response).
     const seq = ++fetchRoomInfoSeqRef.current;
     try {
-      const res = await fetch(`/api/rooms/${encodedRoomCode}`, { cache: "no-store" });
+      const res = await fetchWithTimeout(`/api/rooms/${encodedRoomCode}`, { cache: "no-store" }, POLL_TIMEOUT_MS);
       const data = await res.json().catch(() => null);
       if (seq !== fetchRoomInfoSeqRef.current) return null;
       if (!res.ok) {
@@ -535,14 +536,14 @@ export function RoomView({
   // Refresh the LiveKit token + role via /session (secret stays local).
   const refreshSession = useCallback(async (): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/rooms/${encodedRoomCode}/session`, {
+      const res = await fetchWithTimeout(`/api/rooms/${encodedRoomCode}/session`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           participantId: session.participantId,
           sessionSecret: session.sessionSecret,
         }),
-      });
+      }, POLL_TIMEOUT_MS);
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         const errorCode = data?.code || data?.error;
@@ -1649,7 +1650,7 @@ export function RoomView({
       body: Record<string, unknown>,
     ): Promise<{ ok: boolean; data: any; error: string | null }> => {
       try {
-        const res = await fetch(`/api/rooms/${encodedRoomCode}/${path}`, {
+        const res = await fetchWithTimeout(`/api/rooms/${encodedRoomCode}/${path}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1672,8 +1673,14 @@ export function RoomView({
           };
         }
         return { ok: true, data, error: null };
-      } catch {
-        return { ok: false, data: null, error: "Network error. Check your connection and try again." };
+      } catch (err) {
+        return {
+          ok: false,
+          data: null,
+          error: isFetchTimeoutError(err)
+            ? REQUEST_TIMEOUT_MESSAGE
+            : "Network error. Check your connection and try again.",
+        };
       }
     },
     [encodedRoomCode, session.participantId, session.sessionSecret],

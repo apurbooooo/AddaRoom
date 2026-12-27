@@ -10,6 +10,7 @@ import { AvatarPicker } from "@/components/avatar/avatar-picker";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId, getSavedDisplayName, saveDisplayName } from "@/lib/avatar-catalog";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
+import { fetchWithTimeout, isFetchTimeoutError, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 interface CreateRoomModalProps {
   isOpen: boolean;
@@ -54,7 +55,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
     setShowPreview(false);
     setLoading(true);
     try {
-      const res = await fetch("/api/rooms", {
+      const res = await fetchWithTimeout("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -78,7 +79,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
       // Navigate to the created room
       router.push(`/room/${encodeURIComponent(data.room.roomCode)}`);
     } catch (err: any) {
-      setError(err?.message || "Failed to create room. Please try again.");
+      setError(isFetchTimeoutError(err) ? REQUEST_TIMEOUT_MESSAGE : err?.message || "Failed to create room. Please try again.");
       setLoading(false);
       submittingRef.current = false;
     }

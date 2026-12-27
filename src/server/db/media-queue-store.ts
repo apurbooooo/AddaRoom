@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { generateSecureId } from "@/lib/crypto";
 import { extractYouTubeVideoId, parseSoundCloudUrl, parseSpotifyUrl, validateDirectMediaUrl } from "@/lib/media-source-validation";
-import { postgresSslOption } from "./postgres-url";
+import { postgresClientOptions, TRANSACTION_TIMEOUTS_SQL, withDatabaseDeadline } from "./postgres-options";
 
 export type QueueSourceType = "youtube" | "spotify" | "soundcloud" | "direct";
 export type PlaybackState = "playing" | "paused";
@@ -219,11 +219,7 @@ export class MediaQueueStore {
 
   constructor(databaseUrl = process.env.DATABASE_URL) {
     if (databaseUrl?.startsWith("postgres")) {
-      this.sql = postgres(databaseUrl, {
-        prepare: false,
-        max: process.env.VERCEL ? 1 : 5,
-        ssl: postgresSslOption(databaseUrl),
-      });
+      this.sql = postgres(databaseUrl, postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 5));
     } else if (process.env.NODE_ENV === "production") {
       // No silent in-memory fallback in production (the room store already
       // hard-fails; the queue previously diverged per-instance).
@@ -231,6 +227,16 @@ export class MediaQueueStore {
     } else {
       this.sql = null;
     }
+  }
+
+  /** True when backed by Postgres (false = dev/test in-memory). */
+  get usesPostgres(): boolean {
+    return this.sql !== null;
+  }
+
+  /** Close the pool (used when recycling after a wedged-operation timeout). */
+  dispose(): void {
+    if (this.sql) void this.sql.end({ timeout: 1 }).catch(() => {});
   }
 
   private async ensureSchema(): Promise<void> {
@@ -307,6 +313,7 @@ export class MediaQueueStore {
     const sourceUrl = validateSource(input.sourceType, input.sourceUrl);
     const sql = this.sql;
     return sql.begin(async (tx) => {
+      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
       await tx`SELECT pg_advisory_xact_lock(hashtext(${input.roomCode}))`;
       const [count] = await tx`
         SELECT count(*)::int AS count, COALESCE(MAX(position), -1) + 1 AS position
@@ -341,6 +348,7 @@ export class MediaQueueStore {
     await this.ensureSchema();
     const sql = this.sql;
     await sql.begin(async (tx) => {
+      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
       const [item] = await tx`
         SELECT id FROM media_queue_items WHERE room_code = ${roomCode} AND id = ${itemId} FOR UPDATE`;
       if (!item) throw new QueueItemNotFoundError();
@@ -367,6 +375,7 @@ export class MediaQueueStore {
     const sql = this.sql;
     const now = new Date();
     return sql.begin(async (tx) => {
+      await tx.unsafe(TRANSACTION_TIMEOUTS_SQL);
       const [current] = await tx`
         SELECT version, playback_rate FROM media_playback_states
         WHERE room_code = ${input.roomCode} FOR UPDATE`;
@@ -421,11 +430,26 @@ function getMediaQueueStore(): MediaQueueStore {
 }
 
 // Lazy proxy (like roomStore) so importing this module during build does
-// not construct a pool or throw on missing production config.
+// not construct a pool or throw on missing production config. Every async
+// operation is deadline-bounded; on timeout the pool is recycled so a
+// wedged connection cannot block later requests on this instance.
 export const mediaQueueStore: MediaQueueStore = new Proxy({} as MediaQueueStore, {
   get(_target, property) {
     const store = getMediaQueueStore();
     const value = Reflect.get(store, property, store) as unknown;
-    return typeof value === "function" ? value.bind(store) : value;
+    if (typeof value !== "function") return value;
+    const method = value.bind(store) as (...args: unknown[]) => unknown;
+    if (!store.usesPostgres) return method;
+    return (...args: unknown[]) =>
+      withDatabaseDeadline(
+        async () => method(...args),
+        undefined,
+        () => {
+          if (globalThis.__adda_media_queue_store === store) {
+            globalThis.__adda_media_queue_store = undefined;
+          }
+          store.dispose();
+        },
+      );
   },
 });

@@ -20,7 +20,7 @@ import {
 import { RoomModel, ParticipantModel, RoomCapacity, RoomStatus } from "@/types";
 import { generateSecureId, hashSessionSecret, verifySessionSecret } from "@/lib/crypto";
 import { DEFAULT_AVATAR_ID } from "@/lib/avatar-catalog";
-import { postgresSslOption } from "./postgres-url";
+import { postgresClientOptions, TRANSACTION_TIMEOUTS_SQL } from "./postgres-options";
 import bcrypt from "bcryptjs";
 
 function isUniqueViolation(err: unknown): boolean {
@@ -34,13 +34,20 @@ export class PostgresRoomStore implements IRoomStore {
   private ensureSchemaPromise: Promise<void> | null = null;
 
   constructor(databaseUrl: string) {
-    this.client = postgres(databaseUrl, {
-      max: process.env.VERCEL ? 1 : 10,
-      idle_timeout: 20,
-      prepare: false, // Required for Supabase PgBouncer / transaction pooler on port 6543
-      ssl: postgresSslOption(databaseUrl),
-    });
+    this.client = postgres(databaseUrl, postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 10));
     this.db = drizzle(this.client, { schema: { rooms, participants, roomSessions, rateLimitBuckets } });
+  }
+
+  /** Close the pool (used when recycling after a wedged-operation timeout). */
+  dispose(): void {
+    void this.client.end({ timeout: 1 }).catch(() => {});
+  }
+
+  /** Bound every statement/lock wait inside a transaction (pooler-safe). */
+  private async applyTransactionTimeouts(tx: {
+    execute: (query: never) => Promise<unknown>;
+  }): Promise<void> {
+    await tx.execute(sql.raw(TRANSACTION_TIMEOUTS_SQL) as never);
   }
 
   /**
@@ -157,6 +164,7 @@ export class PostgresRoomStore implements IRoomStore {
     try {
       // Transactional: a host-insert failure must not orphan a hostless room.
       return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
         const [insertedRoom] = await tx.insert(rooms).values({
           id: roomId,
           roomCode: input.roomCode.toLowerCase().trim(),
@@ -246,6 +254,7 @@ export class PostgresRoomStore implements IRoomStore {
     const hasQueue = Boolean(mediaTables?.items);
     const hasPlayback = Boolean(mediaTables?.playback);
     return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId)).for("update");
       if (!room) throw new Error("Room not found");
       if (room.status === "ended") throw new RoomEndedError();
@@ -331,6 +340,7 @@ export class PostgresRoomStore implements IRoomStore {
     if (!participant) return { roomId: null, roomCode: null, promotedParticipantId: null };
 
     return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       const [room] = await tx.select().from(rooms)
         .where(eq(rooms.id, participant.roomId)).for("update");
       const now = new Date();
@@ -377,6 +387,7 @@ export class PostgresRoomStore implements IRoomStore {
   async endRoom(roomId: string): Promise<void> {
     const now = new Date();
     await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       // Guarded transition: ending an already-ended room is an error, and
       // no other path may flip an ended room back (see updateRoomLock).
       const [updated] = await tx.update(rooms).set({ status: "ended" })
@@ -423,6 +434,7 @@ export class PostgresRoomStore implements IRoomStore {
 
   async transferHost(roomId: string, newHostParticipantId: string): Promise<void> {
     await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId)).for("update");
       if (!room) throw new Error("Room not found");
       if (room.status === "ended" || room.expiresAt.getTime() <= Date.now()) {
@@ -458,6 +470,7 @@ export class PostgresRoomStore implements IRoomStore {
     // Lock the room row so kick cannot interleave with transfer/leave
     // promotion and leave hostParticipantId pointing at a kicked user.
     await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       await tx.select({ id: rooms.id }).from(rooms)
         .where(eq(rooms.id, participant.roomId)).for("update");
       await tx.update(participants)
@@ -479,6 +492,7 @@ export class PostgresRoomStore implements IRoomStore {
     }
 
     return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       const [participant] = await tx.select({ roomId: participants.roomId })
         .from(participants)
         .where(and(eq(participants.id, participantId), isNull(participants.leftAt)))
@@ -521,6 +535,7 @@ export class PostgresRoomStore implements IRoomStore {
     const hasQueue = Boolean(mediaTables?.items);
     const hasPlayback = Boolean(mediaTables?.playback);
     return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
       const expired = await tx.select({ id: rooms.id, roomCode: rooms.roomCode })
         .from(rooms)
         .where(lte(rooms.expiresAt, now));

@@ -3,6 +3,7 @@ import type { ParticipantModel, RoomModel } from "@/types";
 import { roomStore } from "@/server/db";
 import { normalizeRoomCode } from "@/lib/crypto";
 import { checkEndpointRateLimit, type RateLimitEndpoint } from "@/server/rate-limit";
+import { isDatabaseTimeoutError } from "@/server/db/postgres-options";
 
 /**
  * Shared API-route helpers: consistent error shape, no-store caching,
@@ -26,6 +27,19 @@ export function apiError(code: string, message: string, status: number, extra: R
 /** Generic 500 — logs the real error server-side, returns nothing internal. */
 export function internalError(context: string, error: unknown, message = "Something went wrong. Please try again."): NextResponse {
   console.error(`[API ${context}]`, error instanceof Error ? error.stack || error.message : error);
+  // A DB stall must surface as a fast, retryable 503 — never hang to the
+  // platform function timeout (2026-12-27: 154 x 300s timeouts).
+  if (isDatabaseTimeoutError(error)) {
+    return json(
+      {
+        error: "DATABASE_TIMEOUT",
+        code: "DATABASE_TIMEOUT",
+        message: "The service is temporarily slow. Please try again in a moment.",
+      },
+      503,
+      { "Retry-After": "5" },
+    );
+  }
   return apiError("INTERNAL_ERROR", message, 500);
 }
 
