@@ -40,9 +40,12 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   // Next.js inline bootstrap scripts need 'unsafe-inline' (no nonce setup);
   // 'wasm-unsafe-eval' is required by the Krisp noise-filter WASM module;
+  // blob: in script-src is required because Chrome governs AudioWorklet
+  // addModule(blob:) by script-src (Krisp fails WORKLET_NOT_SUPPORTED
+  // without it, despite worker-src allowing blob:);
   // the YouTube IFrame API is loaded from youtube.com for the watch party;
   // va.vercel-scripts.com covers Vercel Analytics/Speed Insights if enabled.
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.youtube.com https://va.vercel-scripts.com",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://www.youtube.com https://va.vercel-scripts.com",
   "style-src 'self' 'unsafe-inline'",
   // Avatars/icons are same-origin; QR codes and canvas snapshots use
   // data:/blob:; YouTube thumbnails come from ytimg.com.
