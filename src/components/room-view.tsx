@@ -52,6 +52,7 @@ import { soundManager } from "@/lib/sound-effects";
 import { selectIncomingMessages } from "@/lib/chat-notifications";
 import { RoomNotificationToast, RoomNotification } from "@/components/room/room-notification-toast";
 import { capRoomNotifications, getRoomNotificationExpiry } from "@/lib/room-notifications";
+import { removeRoomToast, upsertRoomToast, type RoomToast } from "@/lib/room-toasts";
 import {
   Loader2,
   AlertTriangle,
@@ -76,14 +77,6 @@ interface RoomViewProps {
   livekitUrl: string;
   initialMedia?: { cameraEnabled: boolean; micEnabled: boolean };
   roomCreatedAt?: string;
-}
-
-interface RoomToast {
-  id: string;
-  kind: "success" | "error" | "info";
-  text: string;
-  /** Toasts sharing a key replace each other instead of stacking. */
-  key?: string;
 }
 
 type ExitKind = "kicked" | "ended" | "duplicate";
@@ -266,32 +259,40 @@ export function RoomView({
   const exitKindRef = useRef<ExitKind | null>(null);
   const intentionalDisconnectRef = useRef(false);
   const [toasts, setToasts] = useState<RoomToast[]>([]);
+  // Mirror of `toasts` so replacement is computed synchronously in the
+  // same tick as the state change it describes (e.g. optimistic lock
+  // status), never deferred behind a queued state updater.
+  const toastsRef = useRef<RoomToast[]>([]);
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const pushToast = useCallback((kind: RoomToast["kind"], text: string, key?: string) => {
-    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((previous) => {
-      // A newer toast with the same key replaces the older one (and its
-      // timer), so e.g. a host-action error never sits next to the stale
-      // success toast from the previous action.
-      const kept = key ? previous.filter((toast) => toast.key !== key) : previous;
-      if (key) {
-        for (const toast of previous) {
-          if (toast.key === key) {
-            const timer = toastTimers.current.get(toast.id);
-            if (timer) clearTimeout(timer);
-            toastTimers.current.delete(toast.id);
-          }
-        }
-      }
-      return [...kept.slice(-3), { id, kind, text, key }];
-    });
-    const timer = setTimeout(() => {
-      toastTimers.current.delete(id);
-      setToasts((previous) => previous.filter((toast) => toast.id !== id));
-    }, 5000);
-    toastTimers.current.set(id, timer);
+  const applyToasts = useCallback((next: RoomToast[], evicted: RoomToast[]) => {
+    for (const toast of evicted) {
+      const timer = toastTimers.current.get(toast.id);
+      if (timer) clearTimeout(timer);
+      toastTimers.current.delete(toast.id);
+    }
+    toastsRef.current = next;
+    setToasts(next);
   }, []);
+
+  const dismissToast = useCallback(
+    (id: string) => {
+      const { next, evicted } = removeRoomToast(toastsRef.current, id);
+      if (evicted.length) applyToasts(next, evicted);
+    },
+    [applyToasts],
+  );
+
+  const pushToast = useCallback(
+    (kind: RoomToast["kind"], text: string, key?: string) => {
+      const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const { next, evicted } = upsertRoomToast(toastsRef.current, { id, kind, text, key });
+      applyToasts(next, evicted);
+      const timer = setTimeout(() => dismissToast(id), 5000);
+      toastTimers.current.set(id, timer);
+    },
+    [applyToasts, dismissToast],
+  );
 
   useEffect(
     () => () => {
@@ -322,8 +323,19 @@ export function RoomView({
   const pendingActionsRef = useRef<Set<string>>(new Set());
 
   // Mic permission / error state
-  const [micError, setMicError] = useState<string | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  // Nonce in the banner state: repeating the identical error still
+  // remounts the banner and restarts its auto-dismiss timer instead of
+  // inheriting the previous banner's remaining time.
+  const [micError, setMicErrorState] = useState<{ text: string; nonce: number } | null>(null);
+  const [cameraError, setCameraErrorState] = useState<{ text: string; nonce: number } | null>(
+    null,
+  );
+  const setMicError = useCallback((text: string | null) => {
+    setMicErrorState(text ? { text, nonce: Date.now() + Math.random() } : null);
+  }, []);
+  const setCameraError = useCallback((text: string | null) => {
+    setCameraErrorState(text ? { text, nonce: Date.now() + Math.random() } : null);
+  }, []);
 
   // Device error banners auto-dismiss; a newer error of the same type
   // replaces the old one (single state slot) and restarts the timer.
@@ -331,12 +343,12 @@ export function RoomView({
     if (!micError) return;
     const timer = setTimeout(() => setMicError(null), 8000);
     return () => clearTimeout(timer);
-  }, [micError]);
+  }, [micError, setMicError]);
   useEffect(() => {
     if (!cameraError) return;
     const timer = setTimeout(() => setCameraError(null), 8000);
     return () => clearTimeout(timer);
-  }, [cameraError]);
+  }, [cameraError, setCameraError]);
 
   // Participants state
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteParticipant[]>([]);
@@ -585,6 +597,7 @@ export function RoomView({
               packet.payload.locked
                 ? "The host locked the room. No new participants can join."
                 : "The host unlocked the room.",
+              "host-action",
             );
           }
           break;
@@ -592,7 +605,7 @@ export function RoomView({
         case "title_changed": {
           if (packet.payload?.title) {
             setRoomTitle(packet.payload.title);
-            pushToast("info", `Room renamed to “${packet.payload.title}”.`);
+            pushToast("info", `Room renamed to “${packet.payload.title}”.`, "host-action");
           }
           break;
         }
@@ -604,6 +617,7 @@ export function RoomView({
               packet.payload.hasPassword
                 ? "The host set a room password."
                 : "The host removed the room password.",
+              "host-action",
             );
           }
           break;
@@ -619,6 +633,7 @@ export function RoomView({
                 muted
                   ? "The host muted your microphone."
                   : "The host allowed your microphone again.",
+                "host-action",
               );
             }
           }
@@ -643,6 +658,7 @@ export function RoomView({
               newHostId === session.participantId
                 ? "You are now the host."
                 : "Host privileges were transferred.",
+              "host-action",
             );
             // New host needs a roomAdmin token; old host needs a plain one.
             void refreshSession();
@@ -747,13 +763,13 @@ export function RoomView({
   // Surface chat/media-queue failures as toasts.
   useEffect(() => {
     if (!sendError) return;
-    pushToast("error", sendError);
+    pushToast("error", sendError, "chat-error");
     clearSendError();
   }, [sendError, clearSendError, pushToast]);
 
   useEffect(() => {
     if (!mediaQueue.lastError) return;
-    pushToast("error", mediaQueue.lastError);
+    pushToast("error", mediaQueue.lastError, "media-queue-error");
     mediaQueue.clearError();
   }, [mediaQueue.lastError, mediaQueue.clearError, pushToast]);
 
@@ -1188,7 +1204,7 @@ export function RoomView({
           );
           setSelectedMicId("");
           writeDevicePrefs({ micId: "" });
-          pushToast("info", "Saved microphone was unavailable; using the default microphone.");
+          pushToast("info", "Saved microphone was unavailable; using the default microphone.", "device-mic");
           return;
         }
         throw err;
@@ -1209,7 +1225,7 @@ export function RoomView({
           await targetRoom.localParticipant.setCameraEnabled(true, { facingMode });
           setSelectedCameraId("");
           writeDevicePrefs({ cameraId: "" });
-          pushToast("info", "Saved camera was unavailable; using the default camera.");
+          pushToast("info", "Saved camera was unavailable; using the default camera.", "device-camera");
           return;
         }
         throw err;
@@ -1302,6 +1318,7 @@ export function RoomView({
           next
             ? "Noise suppression on. Echo cancellation and auto-gain stay on."
             : "Noise suppression off. Echo cancellation and auto-gain stay on.",
+          "device-mic",
         );
       } catch (err) {
         console.warn("Failed to apply microphone noise reduction setting:", err);
@@ -1346,7 +1363,8 @@ export function RoomView({
         if (nextPublication?.track) {
           await reapplyKrispIfNeeded(nextPublication.track as LocalAudioTrack);
         }
-        pushToast("success", "Microphone switched.");
+        setMicError(null);
+        pushToast("success", "Microphone switched.", "device-mic");
       } catch (error: any) {
         // Restore the previous microphone.
         try {
@@ -1387,7 +1405,8 @@ export function RoomView({
         setSelectedCameraId(deviceId);
         writeDevicePrefs({ cameraId: deviceId });
         setIsVideoEnabled(true);
-        pushToast("success", "Camera switched.");
+        setCameraError(null);
+        pushToast("success", "Camera switched.", "device-camera");
       } catch (error: any) {
         try {
           if (!room.localParticipant.isCameraEnabled) {
@@ -1419,13 +1438,13 @@ export function RoomView({
         await applySpeakerPreference(room, deviceId);
         setSelectedSpeakerId(deviceId);
         writeDevicePrefs({ speakerId: deviceId });
-        pushToast("success", "Speaker switched.");
+        pushToast("success", "Speaker switched.", "device-speaker");
       } catch {
         try {
           await applySpeakerPreference(room, previousDeviceId);
         } catch {}
         setSelectedSpeakerId(previousDeviceId);
-        pushToast("error", "Could not switch speaker. Restored the previous output.");
+        pushToast("error", "Could not switch speaker. Restored the previous output.", "device-speaker");
       }
     });
 
@@ -1484,7 +1503,7 @@ export function RoomView({
       const prefs = readDevicePrefs();
       if (prefs.speakerId) {
         applySpeakerPreference(room, prefs.speakerId).catch(() => {
-          pushToast("error", "Saved speaker was unavailable; using the default output.");
+          pushToast("error", "Saved speaker was unavailable; using the default output.", "device-speaker");
         });
       }
       if (desiredCameraRef.current && !room.localParticipant.isCameraEnabled) {
@@ -1530,7 +1549,7 @@ export function RoomView({
       if (!room) return;
       const next = !room.localParticipant.isScreenShareEnabled;
       if (next && !isScreenShareAllowed) {
-        pushToast("error", "The host has disabled screen sharing for you.");
+        pushToast("error", "The host has disabled screen sharing for you.", "screen-share");
         setHostActionError("The host has disabled screen sharing for you.");
         return;
       }
@@ -1544,7 +1563,7 @@ export function RoomView({
           );
           setScreenAudioAvailable(!!audioPublication?.track);
           if (!room.localParticipant.isScreenShareEnabled) {
-            pushToast("error", "Screen sharing did not start. Check the browser picker and try again.");
+            pushToast("error", "Screen sharing did not start. Check the browser picker and try again.", "screen-share");
           }
         } else {
           await room.localParticipant.setScreenShareEnabled(false);
@@ -1560,9 +1579,10 @@ export function RoomView({
             err?.name === "NotAllowedError"
               ? "Screen sharing was cancelled or denied. Allow screen capture in the browser picker to share."
               : "Screen sharing failed to start. Your browser or device may not support it here.",
+            "screen-share",
           );
         } else {
-          pushToast("error", "Could not stop screen sharing. Try again.");
+          pushToast("error", "Could not stop screen sharing. Try again.", "screen-share");
         }
       }
     });
@@ -1574,6 +1594,7 @@ export function RoomView({
         pushToast(
           "info",
           "Share quality changed. Restart screen sharing to apply the new quality.",
+          "screen-share",
         );
       }
     },
@@ -1641,6 +1662,18 @@ export function RoomView({
     [pushToast],
   );
 
+  // Pending feedback shares the host-action key and is pushed in the same
+  // tick as the optimistic status change, so the banner replaces the
+  // previous action's result immediately instead of contradicting the
+  // new status while the API request is in flight.
+  const hostActionPending = useCallback(
+    (message: string) => {
+      setHostActionError(null);
+      pushToast("info", message, "host-action");
+    },
+    [pushToast],
+  );
+
   const hostActionSucceeded = useCallback(
     (message: string) => {
       setHostActionError(null);
@@ -1651,8 +1684,8 @@ export function RoomView({
 
   const handleUpdateLock = async (locked: boolean): Promise<boolean> => {
     const previous = isLocked;
-    setHostActionError(null);
     setIsLocked(locked); // optimistic
+    hostActionPending(locked ? "Locking room…" : "Unlocking room…");
     const { ok, data, error } = await roomApiPost("lock", { locked });
     if (!ok) {
       setIsLocked(previous);
@@ -1669,8 +1702,8 @@ export function RoomView({
 
   const handleUpdateTitle = async (newTitle: string): Promise<boolean> => {
     const previous = roomTitle;
-    setHostActionError(null);
     setRoomTitle(newTitle); // optimistic
+    hostActionPending("Renaming room…");
     const { ok, data, error } = await roomApiPost("title", { title: newTitle });
     if (!ok) {
       setRoomTitle(previous);
@@ -1706,7 +1739,7 @@ export function RoomView({
     if (!pendingKick) return;
     const target = pendingKick;
     setPendingKick(null);
-    setHostActionError(null);
+    hostActionPending(`Removing ${target.displayName}…`);
     const { ok, error } = await roomApiPost("moderate", {
       action: "kick",
       targetParticipantId: target.id,
@@ -1722,7 +1755,7 @@ export function RoomView({
   };
 
   const handleMuteParticipant = async (targetId: string, muted: boolean): Promise<boolean> => {
-    setHostActionError(null);
+    hostActionPending(muted ? "Muting participant…" : "Allowing participant microphone…");
     const { ok, error } = await roomApiPost("moderate", {
       action: "mute",
       targetParticipantId: targetId,
@@ -1742,7 +1775,9 @@ export function RoomView({
   };
 
   const handleSetScreenSharePermission = async (targetId: string, allowed: boolean): Promise<boolean> => {
-    setHostActionError(null);
+    hostActionPending(
+      allowed ? "Allowing screen sharing…" : "Disabling screen sharing…",
+    );
     const { ok, error } = await roomApiPost("moderate", {
       action: "toggle_screen_share",
       targetParticipantId: targetId,
@@ -1766,7 +1801,7 @@ export function RoomView({
   const handleTransferHost = async (targetId: string): Promise<boolean> => {
     const previousSession = session;
     const previousHostId = verifiedHostId;
-    setHostActionError(null);
+    hostActionPending("Transferring host privileges…");
     // Optimistic: demote self immediately so controls respond without lag.
     setVerifiedHostId(targetId);
     setSession((previous) => ({ ...previous, role: "member" }));
@@ -1789,7 +1824,7 @@ export function RoomView({
   };
 
   const handleEndRoom = async (): Promise<boolean> => {
-    setHostActionError(null);
+    hostActionPending("Ending room…");
     const { ok, error } = await roomApiPost("end", {});
     if (!ok) {
       hostActionFailed(error || "Could not end the room. Please try again.");
@@ -1811,8 +1846,8 @@ export function RoomView({
       return false;
     }
     const previous = hasRoomPassword;
-    setHostActionError(null);
     setHasRoomPassword(password !== null); // optimistic
+    hostActionPending(password !== null ? "Setting room password…" : "Removing room password…");
     const { ok, data, error } = await roomApiPost("password", {
       password: password ?? undefined,
     });
@@ -1863,9 +1898,9 @@ export function RoomView({
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(inviteUrl);
-      pushToast("success", "Invite link copied.");
+      pushToast("success", "Invite link copied.", "invite-copy");
     } catch {
-      pushToast("error", `Could not copy the invite link. Copy it manually: ${inviteUrl}`);
+      pushToast("error", `Could not copy the invite link. Copy it manually: ${inviteUrl}`, "invite-copy");
     }
   };
 
@@ -2152,10 +2187,10 @@ export function RoomView({
 
       {/* Mic permission error banner */}
       {micError && (
-        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
+        <div key={micError.nonce} className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            <span>{micError}</span>
+            <span>{micError.text}</span>
           </div>
           <button
             onClick={() => setMicError(null)}
@@ -2169,10 +2204,10 @@ export function RoomView({
 
       {/* Camera error banner */}
       {cameraError && (
-        <div className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
+        <div key={cameraError.nonce} className="bg-rose-500/10 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between text-xs text-rose-300 z-30 animate-in fade-in" role="alert">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-            <span>{cameraError}</span>
+            <span>{cameraError.text}</span>
           </div>
           <button
             onClick={() => setCameraError(null)}
@@ -2669,7 +2704,9 @@ export function RoomView({
         </div>
       )}
 
-      {/* Action toasts */}
+      {/* Action toasts — unmounted entirely when empty so no hidden
+          toast node lingers in the DOM after dismissal. */}
+      {toasts.length > 0 && (
       <div
         className="pointer-events-none fixed bottom-24 left-1/2 z-[70] flex w-full max-w-sm -translate-x-1/2 flex-col items-center gap-2 px-4"
         aria-live="polite"
@@ -2697,9 +2734,7 @@ export function RoomView({
             )}
             <span className="flex-1">{toast.text}</span>
             <button
-              onClick={() =>
-                setToasts((previous) => previous.filter((item) => item.id !== toast.id))
-              }
+              onClick={() => dismissToast(toast.id)}
               className="p-0.5 rounded hover:bg-white/10 flex-shrink-0"
               aria-label="Dismiss notification"
             >
@@ -2708,6 +2743,7 @@ export function RoomView({
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 }
