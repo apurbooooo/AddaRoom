@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Lock, Unlock, ShieldAlert, UserMinus, Crown, Edit3, X, Check, Activity, Clock, KeyRound, KeySquare, Loader2, Mic, MicOff, Monitor, MonitorOff } from "lucide-react";
+import { Lock, Unlock, ShieldAlert, UserMinus, Crown, Edit3, X, Check, Activity, Clock, KeyRound, KeySquare, Loader2, Mic, MicOff, Monitor, MonitorOff, Clapperboard } from "lucide-react";
 import { PublicParticipant } from "@/types";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
@@ -27,6 +27,8 @@ interface HostControlsDialogProps {
   onSetPassword: (password: string | null) => Promise<boolean>;
   /** Optional toast callback; inline status is shown regardless. */
   onNotify?: (message: string) => void;
+  /** Opens the ffmpeg movie-stream dialog (host only). */
+  onOpenMovieStream?: () => void;
 }
 
 export function HostControlsDialog({
@@ -49,6 +51,7 @@ export function HostControlsDialog({
   onEndRoom,
   onSetPassword,
   onNotify,
+  onOpenMovieStream,
 }: HostControlsDialogProps) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [newTitle, setNewTitle] = useState(roomTitle);
@@ -346,6 +349,32 @@ export function HostControlsDialog({
             )}
           </p>
         </div>
+
+        {/* Movie file streaming (ffmpeg / MKV / HEVC) */}
+        {onOpenMovieStream && (
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-black border border-[#2a2a2a] mb-5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 rounded-lg bg-brand/10 text-brand">
+                <Clapperboard className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">Stream a movie file</p>
+                <p className="text-xs text-gray-400">
+                  MKV/HEVC from your computer via ffmpeg — everyone watches in sync.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                onClose();
+                onOpenMovieStream();
+              }}
+              className="flex-shrink-0 px-3 py-1.5 rounded-xl bg-brand hover:bg-cyan-300 text-black text-xs font-bold transition-colors min-h-[44px]"
+            >
+              Open
+            </button>
+          </div>
+        )}
 
         {/* Free Cloud Tier Quota Monitor */}
         <div className="mb-5 p-3.5 rounded-xl bg-black border border-[#2a2a2a]">

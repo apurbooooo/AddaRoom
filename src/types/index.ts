@@ -163,7 +163,7 @@ export interface NetworkTelemetryPacket {
   fps?: number | null;
 }
 
-export type ScreenShareQualityMode = "auto" | "high" | "high60" | "balanced" | "saver";
+export type ScreenShareQualityMode = "auto" | "movie" | "high" | "high60" | "balanced" | "saver";
 
 export type ConnectionQualityStatus = "excellent" | "good" | "moderate" | "poor" | "lost" | "unknown";
 

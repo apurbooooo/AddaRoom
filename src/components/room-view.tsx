@@ -39,7 +39,9 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { getScreenShareOptions } from "@/lib/media-constraints";
+import { getScreenShareOptions, getScreenSharePublishOptions } from "@/lib/media-constraints";
+import { isMovieParticipant } from "@/lib/movie-stream";
+import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
 import {
@@ -402,6 +404,7 @@ export function RoomView({
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
   const [isAddMediaOpen, setIsAddMediaOpen] = useState(false);
+  const [isMovieStreamOpen, setIsMovieStreamOpen] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState<"participants" | "queue" | "chat" | null>(null);
   const [isNetworkPanelOpen, setIsNetworkPanelOpen] = useState(false);
   const [isDevicePanelOpen, setIsDevicePanelOpen] = useState(false);
@@ -711,10 +714,12 @@ export function RoomView({
   // server roster details. This replaces the old unauthenticated roster.
   const rosterParticipants = useMemo<PublicParticipant[]>(() => {
     const serverById = new Map(publicParticipants.map((participant) => [participant.id, participant]));
+    // The 🎬 Movie ingress is not a person: keep it out of the roster,
+    // participant count, and host mute/kick/transfer lists.
     const liveParticipants = [
       ...(room?.localParticipant ? [room.localParticipant] : []),
       ...remoteParticipants,
-    ];
+    ].filter((participant) => !(participant ? isMovieParticipant(participant) : false));
     const roster = liveParticipants.map((participant) => {
       const server = serverById.get(participant.identity);
       const metadata = parseParticipantMetadata(participant);
@@ -943,7 +948,7 @@ export function RoomView({
             if (oldest === undefined) break;
             notifiedParticipantEvents.current.delete(oldest);
           }
-          soundManager.playJoin();
+          if (!(participant ? isMovieParticipant(participant) : false)) soundManager.playJoin();
           setRoomNotifications((previous) =>
             capRoomNotifications([
               ...previous,
@@ -952,7 +957,7 @@ export function RoomView({
                 kind: "join" as const,
                 senderName: participant?.name || identity,
                 avatar: parseParticipantMetadata(participant).avatar || identity,
-                text: "joined the room",
+                text: (participant ? isMovieParticipant(participant) : false) ? "started streaming" : "joined the room",
                 expiresAt: getRoomNotificationExpiry(),
               },
             ]),
@@ -974,7 +979,7 @@ export function RoomView({
             if (oldest === undefined) break;
             notifiedParticipantEvents.current.delete(oldest);
           }
-          soundManager.playLeave();
+          if (!(participant ? isMovieParticipant(participant) : false)) soundManager.playLeave();
           setRoomNotifications((previous) =>
             capRoomNotifications([
               ...previous,
@@ -983,7 +988,7 @@ export function RoomView({
                 kind: "leave" as const,
                 senderName: participant?.name || identity,
                 avatar: parseParticipantMetadata(participant).avatar || identity,
-                text: "left the room",
+                text: (participant ? isMovieParticipant(participant) : false) ? "stream ended" : "left the room",
                 expiresAt: getRoomNotificationExpiry(),
               },
             ]),
@@ -1582,7 +1587,11 @@ export function RoomView({
       try {
         if (next) {
           const opts = getScreenShareOptions(qualityMode);
-          await room.localParticipant.setScreenShareEnabled(true, opts);
+          await room.localParticipant.setScreenShareEnabled(
+            true,
+            opts,
+            getScreenSharePublishOptions(qualityMode),
+          );
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
           const audioPublication = room.localParticipant.getTrackPublication(
             Track.Source.ScreenShareAudio,
@@ -1616,6 +1625,13 @@ export function RoomView({
   const handleChangeQualityMode = useCallback(
     (mode: ScreenShareQualityMode) => {
       setQualityMode(mode);
+      if (mode === "movie" && !roomRef.current?.localParticipant.isScreenShareEnabled) {
+        pushToast(
+          "info",
+          "Movie mode: share the VLC window or movie tab, and enable audio in the browser picker so everyone hears the film.",
+          "screen-share",
+        );
+      }
       if (roomRef.current?.localParticipant.isScreenShareEnabled) {
         pushToast(
           "info",
@@ -2667,9 +2683,21 @@ export function RoomView({
         onMuteParticipant={handleMuteParticipant}
         onSetScreenSharePermission={handleSetScreenSharePermission}
         actionError={hostActionError}
+        onOpenMovieStream={isHost ? () => setIsMovieStreamOpen(true) : undefined}
       />
 
-      <AddMediaDialog isOpen={isAddMediaOpen} onClose={() => setIsAddMediaOpen(false)} onAddItem={mediaQueue.addItem} localParticipantId={session.participantId} localDisplayName={session.displayName} />
+      <AddMediaDialog isOpen={isAddMediaOpen} onClose={() => setIsAddMediaOpen(false)} onAddItem={mediaQueue.addItem} localParticipantId={session.participantId} localDisplayName={session.displayName} onOpenMovieStream={isHost ? () => setIsMovieStreamOpen(true) : undefined} />
+
+      {/* Always mounted so the stream key survives closing/reopening. */}
+      <MovieStreamDialog
+        isOpen={isMovieStreamOpen}
+        onClose={() => setIsMovieStreamOpen(false)}
+        roomCode={roomCode}
+        participantId={session.participantId}
+        sessionSecret={session.sessionSecret}
+        isMovieInRoom={remoteParticipants.some((participant) => isMovieParticipant(participant))}
+        onNotify={(message) => pushToast("success", message, "movie-stream")}
+      />
 
       <ScreenChatOverlaySettings
         isOpen={isOverlaySettingsOpen}

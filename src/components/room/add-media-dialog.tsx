@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { X, Youtube, Link, Plus, AlertCircle } from "lucide-react";
+import { X, Youtube, Link, Plus, AlertCircle, Clapperboard } from "lucide-react";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import { MediaQueueItem } from "@/types";
 import { detectMediaSource } from "@/lib/media-source-validation";
@@ -12,6 +12,8 @@ interface AddMediaDialogProps {
   onAddItem: (item: Omit<MediaQueueItem, "id">) => Promise<boolean>;
   localParticipantId: string;
   localDisplayName: string;
+  /** Host only: opens the ffmpeg movie-file stream dialog. */
+  onOpenMovieStream?: () => void;
 }
 
 type Tab = "youtube" | "url";
@@ -22,6 +24,7 @@ export function AddMediaDialog({
   onAddItem,
   localParticipantId,
   localDisplayName,
+  onOpenMovieStream,
 }: AddMediaDialogProps) {
   const [activeTab, setActiveTab] = useState<Tab>("youtube");
   const [youtubeInput, setYoutubeInput] = useState("");
@@ -199,8 +202,20 @@ export function AddMediaDialog({
           )}
 
           <p className="text-[11px] text-gray-300">
-            YouTube links play in sync. Spotify and SoundCloud embeds play per person — everyone presses play in the player. Local files can&apos;t be queued; use screen sharing for those.
+            YouTube links play in sync. Spotify and SoundCloud embeds play per person — everyone presses play in the player. Local files can&apos;t be queued.
           </p>
+          {onOpenMovieStream && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenMovieStream();
+              }}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#1a1a1a] hover:bg-[#222] border border-brand/30 text-brand font-bold text-sm transition-all min-h-[44px]"
+            >
+              <Clapperboard className="w-4 h-4" /> Stream a movie file (MKV/HEVC)
+            </button>
+          )}
           <button
             onClick={() => void handleAdd()}
             disabled={adding}

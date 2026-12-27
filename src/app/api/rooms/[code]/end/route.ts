@@ -1,6 +1,6 @@
 import { roomStore, RoomEndedError } from "@/server/db";
 import { sessionAuthSchema } from "@/lib/validations";
-import { closeLiveKitRoom } from "@/server/livekit";
+import { closeLiveKitRoom, deleteMovieIngressBestEffort } from "@/server/livekit";
 import {
   json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
   authenticateParticipant, validationError, internalError,
@@ -33,6 +33,10 @@ export async function POST(
     // error was swallowed, the DB said "ended", and a still-valid token
     // could recreate/join the LiveKit room. On failure the room stays
     // active so the host can retry.
+    // Revoke any movie-stream ingress first (best-effort): deleting the
+    // LiveKit room alone would leave the RTMP stream key usable.
+    await deleteMovieIngressBestEffort(room.roomCode);
+
     try {
       await closeLiveKitRoom(room.roomCode);
     } catch (err) {

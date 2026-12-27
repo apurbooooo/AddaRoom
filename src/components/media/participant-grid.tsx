@@ -6,6 +6,7 @@ import { ParticipantTile } from "./participant-tile";
 import { ScreenShareStage } from "./screen-share-stage";
 import { ChatMessagePacket, ScreenShareQualityMode } from "@/types";
 import { ParticipantNetworkTelemetry } from "@/hooks/use-network-telemetry";
+import { isMovieParticipant } from "@/lib/movie-stream";
 
 interface ParticipantGridProps {
   localParticipant: Participant | undefined;
@@ -36,14 +37,21 @@ export function ParticipantGrid({
   qualityMode,
   onChangeQualityMode,
 }: ParticipantGridProps) {
-  // Combine all active participants
+  // Combine all active participants. The 🎬 Movie ingress is a
+  // pseudo-participant: it belongs on the stage, never in the people
+  // strip/grid or the participant count.
   const allParticipants = [
     ...(localParticipant ? [localParticipant] : []),
     ...remoteParticipants,
   ];
+  const humanParticipants = allParticipants.filter((p) => !isMovieParticipant(p));
 
-  // Check if anyone is currently sharing their screen
-  const screenSharers = allParticipants.filter((p) => p.isScreenShareEnabled);
+  // Check if anyone is currently sharing their screen. The movie stream
+  // publishes screen-share-source tracks, so it lands here too — and it
+  // takes the stage ahead of a human screen share.
+  const screenSharers = allParticipants
+    .filter((p) => p.isScreenShareEnabled)
+    .sort((a, b) => Number(isMovieParticipant(b)) - Number(isMovieParticipant(a)));
   const screenSharer = screenSharers[0];
 
   if (screenSharer) {
@@ -63,12 +71,13 @@ export function ParticipantGrid({
             qualityMode={qualityMode}
             onChangeQualityMode={onChangeQualityMode}
             additionalSharerNames={screenSharers.slice(1).map((p) => p.name || p.identity)}
+            isMovieStream={isMovieParticipant(screenSharer)}
           />
         </div>
 
         {/* Compact Participant Strip */}
         <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2">
-          {allParticipants.map((p) => (
+          {humanParticipants.map((p) => (
             <div
               key={p.identity}
               className="w-36 md:w-full h-24 md:h-32 flex-shrink-0"
@@ -87,7 +96,7 @@ export function ParticipantGrid({
   }
 
   // Normal Participant Grid (up to 6 people)
-  const count = allParticipants.length;
+  const count = humanParticipants.length;
 
   let gridClasses = "grid-cols-1";
   if (count === 2) {
@@ -101,7 +110,7 @@ export function ParticipantGrid({
   return (
     <div className="participant-grid-canvas flex-1 min-h-0 overflow-y-auto p-2 sm:p-4 lg:p-6">
       <div className={`grid gap-3 sm:gap-4 h-full min-h-full max-w-[1440px] mx-auto ${gridClasses} auto-rows-fr`}>
-          {allParticipants.map((p) => (
+          {humanParticipants.map((p) => (
           <div key={p.identity} className="w-full h-full min-h-[190px] sm:min-h-[240px] lg:min-h-[280px] rounded-3xl bg-[#0d0d0d] p-1 shadow-xl shadow-black/30">
             <ParticipantTile
               participant={p}

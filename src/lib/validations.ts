@@ -116,3 +116,8 @@ export const mediaQueuePlaybackSchema = z.object({
   // mean silent last-write-wins between participants.
   expectedVersion: z.number().int().min(0),
 }).strict();
+
+export const movieStreamSchema = z.object({
+  ...authFields,
+  action: z.enum(["create", "stop", "status"]),
+}).strict();

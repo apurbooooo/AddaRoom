@@ -20,6 +20,8 @@ interface ScreenShareStageProps {
     onChangeQualityMode?: (mode: ScreenShareQualityMode) => void;
     /** Names of other participants also sharing; only the first sharer is shown. */
     additionalSharerNames?: string[];
+    /** True when the stage is the ffmpeg movie stream, not a screen share. */
+    isMovieStream?: boolean;
 }
 
 export function ScreenShareStage({
@@ -34,6 +36,7 @@ export function ScreenShareStage({
     qualityMode,
     onChangeQualityMode,
     additionalSharerNames = [],
+    isMovieStream = false,
 }: ScreenShareStageProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -242,7 +245,7 @@ export function ScreenShareStage({
                 <div className="flex items-center gap-2 pointer-events-auto">
                     <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-white shadow-lg">
                         <Monitor className="w-4 h-4 text-brand" />
-                        <span>{participant.name || participant.identity}&apos;s Screen</span>
+                        <span>{isMovieStream ? (participant.name || "🎬 Movie") : <>{participant.name || participant.identity}&apos;s Screen</>}</span>
                         {isLocal && (
                             <span className="text-[10px] bg-violet-500/20 text-violet-200 px-1.5 py-0.5 rounded">
                                 Sharing
@@ -330,6 +333,7 @@ export function ScreenShareStage({
                         onChange={(event) => onChangeQualityMode(event.target.value as ScreenShareQualityMode)}
                         className="rounded-lg border border-white/15 bg-black px-2 py-1 text-xs text-white"
                     >
+                        <option value="movie">🎬 Movie 1080p</option>
                         <option value="high">High 1080p30</option>
                         <option value="high60">High 1080p60</option>
                         <option value="balanced">Balanced 720p30</option>

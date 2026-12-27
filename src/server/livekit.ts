@@ -1,6 +1,28 @@
-import { AccessToken, RoomServiceClient, TrackSource, DataPacket_Kind } from "livekit-server-sdk";
+import {
+  AccessToken,
+  RoomServiceClient,
+  TrackSource,
+  DataPacket_Kind,
+  IngressClient,
+  IngressInput,
+  IngressAudioEncodingOptions,
+  IngressAudioEncodingPreset,
+  IngressAudioOptions,
+  IngressVideoEncodingOptions,
+  IngressVideoEncodingPreset,
+  IngressVideoOptions,
+  AudioCodec,
+  VideoCodec,
+  type CreateIngressOptions,
+  type IngressInfo,
+} from "livekit-server-sdk";
 import { getServerLiveKitUrl } from "@/lib/livekit-url";
 import { DEFAULT_AVATAR_ID } from "@/lib/avatar-catalog";
+import {
+  MOVIE_PARTICIPANT_IDENTITY,
+  MOVIE_PARTICIPANT_NAME,
+  type MovieStreamStatus,
+} from "@/lib/movie-stream";
 
 function getLiveKitConfig() {
   const production = process.env.NODE_ENV === "production";
@@ -227,4 +249,215 @@ export async function setLiveKitParticipantHostPermissions(
     }
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Movie stream (LiveKit Ingress, RTMP)
+//
+// The host runs ffmpeg locally; it decodes their MKV/HEVC file and pushes
+// RTMP to an ingress. The ingress joins as a pseudo-participant publishing
+// screen-share-source tracks, so clients render it on the existing stage.
+// The stream key is a secret: it is returned only to the authenticated host
+// and must never be logged.
+// ---------------------------------------------------------------------------
+
+/** Minimal ingress-client surface, so tests can inject a fake. */
+export interface MovieIngressClient {
+  listIngress(opts: { roomName: string }): Promise<IngressInfo[]>;
+  createIngress(inputType: IngressInput, opts: CreateIngressOptions): Promise<IngressInfo>;
+  deleteIngress(ingressId: string): Promise<IngressInfo>;
+}
+
+export function getIngressClient(): IngressClient {
+  const { apiKey, apiSecret, serverUrl } = getLiveKitConfig();
+  return new IngressClient(serverUrl, apiKey, apiSecret);
+}
+
+type VideoQualityValue = IngressVideoEncodingOptions["layers"][number]["quality"];
+
+/**
+ * Transcoding options for the movie ingress: 1080p30 main layer at 7 Mbps
+ * with 720p/360p simulcast layers for mobile viewers, stereo Opus audio
+ * with DTX off (movie audio is not speech). Tracks use the screen-share
+ * sources so every client shows the movie on the stage with its audio.
+ */
+export function buildMovieIngressOptions(roomCode: string): CreateIngressOptions {
+  return {
+    name: `addaroom-movie-${roomCode}`,
+    roomName: roomCode,
+    participantIdentity: MOVIE_PARTICIPANT_IDENTITY,
+    participantName: MOVIE_PARTICIPANT_NAME,
+    participantMetadata: JSON.stringify({ isMovieStream: true }),
+    enableTranscoding: true,
+    video: new IngressVideoOptions({
+      name: "Movie",
+      source: TrackSource.SCREEN_SHARE,
+      encodingOptions: {
+        case: "options",
+        value: new IngressVideoEncodingOptions({
+          videoCodec: VideoCodec.H264_HIGH,
+          frameRate: 30,
+          layers: [
+            { quality: 2 as VideoQualityValue, width: 1920, height: 1080, bitrate: 7_000_000 },
+            { quality: 1 as VideoQualityValue, width: 1280, height: 720, bitrate: 2_500_000 },
+            { quality: 0 as VideoQualityValue, width: 640, height: 360, bitrate: 600_000 },
+          ],
+        }),
+      },
+    }),
+    audio: new IngressAudioOptions({
+      name: "Movie audio",
+      source: TrackSource.SCREEN_SHARE_AUDIO,
+      encodingOptions: {
+        case: "options",
+        value: new IngressAudioEncodingOptions({
+          audioCodec: AudioCodec.OPUS,
+          bitrate: 160_000,
+          channels: 2,
+          disableDtx: true,
+        }),
+      },
+    }),
+  };
+}
+
+/** Preset fallback if the LiveKit project rejects custom encoding options. */
+export function buildMovieIngressPresetOptions(roomCode: string): CreateIngressOptions {
+  return {
+    name: `addaroom-movie-${roomCode}`,
+    roomName: roomCode,
+    participantIdentity: MOVIE_PARTICIPANT_IDENTITY,
+    participantName: MOVIE_PARTICIPANT_NAME,
+    participantMetadata: JSON.stringify({ isMovieStream: true }),
+    enableTranscoding: true,
+    video: new IngressVideoOptions({
+      name: "Movie",
+      source: TrackSource.SCREEN_SHARE,
+      encodingOptions: {
+        case: "preset",
+        value: IngressVideoEncodingPreset.H264_1080P_30FPS_3_LAYERS_HIGH_MOTION,
+      },
+    }),
+    audio: new IngressAudioOptions({
+      name: "Movie audio",
+      source: TrackSource.SCREEN_SHARE_AUDIO,
+      encodingOptions: {
+        case: "preset",
+        value: IngressAudioEncodingPreset.OPUS_STEREO_96KBPS,
+      },
+    }),
+  };
+}
+
+export interface MovieIngressCreated {
+  ingressId: string;
+  rtmpUrl: string;
+  /** Secret — host only, never log. */
+  streamKey: string;
+}
+
+/**
+ * Create the room's movie ingress, deleting any existing ingress for the
+ * room first (one movie at a time; also revokes any previously issued key).
+ */
+export async function createMovieIngress(
+  roomCode: string,
+  client: MovieIngressClient = getIngressClient(),
+): Promise<MovieIngressCreated> {
+  const existing = await client.listIngress({ roomName: roomCode });
+  for (const ingress of existing) {
+    if (ingress.ingressId) await client.deleteIngress(ingress.ingressId);
+  }
+  let info: IngressInfo;
+  try {
+    info = await client.createIngress(IngressInput.RTMP_INPUT, buildMovieIngressOptions(roomCode));
+  } catch (err) {
+    // Some LiveKit deployments reject custom encoding options; the preset
+    // (1080p30 high-motion, 3 layers, stereo) is the supported fallback.
+    // Only retry on argument-style rejections, not auth/enablement errors.
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/invalid|argument|unsupported|encoding/i.test(message)) throw err;
+    info = await client.createIngress(
+      IngressInput.RTMP_INPUT,
+      buildMovieIngressPresetOptions(roomCode),
+    );
+  }
+  return { ingressId: info.ingressId, rtmpUrl: info.url, streamKey: info.streamKey };
+}
+
+/** Delete the room's movie ingress(es). Returns how many were removed. */
+export async function deleteMovieIngress(
+  roomCode: string,
+  client: MovieIngressClient = getIngressClient(),
+): Promise<number> {
+  const existing = await client.listIngress({ roomName: roomCode });
+  let deleted = 0;
+  for (const ingress of existing) {
+    if (ingress.participantIdentity !== MOVIE_PARTICIPANT_IDENTITY) continue;
+    if (!ingress.ingressId) continue;
+    await client.deleteIngress(ingress.ingressId);
+    deleted += 1;
+  }
+  return deleted;
+}
+
+/** Best-effort cleanup for room end; never throws, never logs secrets. */
+export async function deleteMovieIngressBestEffort(roomCode: string): Promise<void> {
+  try {
+    await deleteMovieIngress(roomCode);
+  } catch (err) {
+    console.warn(
+      "[movie-stream] ingress cleanup failed:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+  }
+}
+
+/** Map the ingress state to a UI status. Never includes the stream key. */
+export async function getMovieIngressStatus(
+  roomCode: string,
+  client: MovieIngressClient = getIngressClient(),
+): Promise<{ status: MovieStreamStatus; error?: string }> {
+  const existing = await client.listIngress({ roomName: roomCode });
+  const movie = existing.find(
+    (ingress) => ingress.participantIdentity === MOVIE_PARTICIPANT_IDENTITY,
+  );
+  if (!movie) return { status: "none" };
+  // IngressState_Status: 0 inactive, 1 buffering, 2 publishing, 3 error, 4 complete.
+  switch (movie.state?.status) {
+    case 2:
+      return { status: "streaming" };
+    case 3:
+      return { status: "error", error: movie.state?.error || undefined };
+    case 4:
+      return { status: "complete" };
+    default:
+      return { status: "waiting" };
+  }
+}
+
+/** Human-readable explanation for ingress API failures. */
+export function describeIngressError(err: unknown): { code: string; message: string; status: number } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/not enabled|disabled|ingress.*(not|un)available/i.test(raw)) {
+    return {
+      code: "INGRESS_NOT_ENABLED",
+      message:
+        "Movie streaming isn't enabled on this LiveKit project yet. Enable Ingress in the LiveKit Cloud project settings, then try again. Screen sharing a VLC window still works meanwhile.",
+      status: 503,
+    };
+  }
+  if (/permission|unauthorized|forbidden|401|403/i.test(raw)) {
+    return {
+      code: "INGRESS_FORBIDDEN",
+      message:
+        "LiveKit refused the movie stream request (permission denied). Check that Ingress is enabled for the project's API key.",
+      status: 502,
+    };
+  }
+  return {
+    code: "INGRESS_FAILED",
+    message: "Could not set up the movie stream. Please try again in a moment.",
+    status: 502,
+  };
 }

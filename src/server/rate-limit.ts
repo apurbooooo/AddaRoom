@@ -10,6 +10,7 @@ export type RateLimitEndpoint =
   | "media-queue-read"
   | "room-read"
   | "session"
+  | "movie-stream"
   | "room-mutate";
 
 const LIMITS: Record<RateLimitEndpoint, number> = {
@@ -22,6 +23,9 @@ const LIMITS: Record<RateLimitEndpoint, number> = {
   "session": 60,
   // Authenticated mutations (leave/lock/title/password/moderate/end/delete).
   "room-mutate": 120,
+  // Host-only movie ingress create/stop plus status polling every ~5s
+  // while the dialog is open (~180/15min); leave headroom.
+  "movie-stream": 300,
 };
 
 /** Per-room join/password attempt cap (distributed guessing defence). */

@@ -318,7 +318,7 @@ export function RoomControlBar({
           anchorRefs={[qualityButtonRef]}
           onClose={() => setShowQualityMenu(false)}
           align="center"
-          width={192}
+          width={248}
           ariaLabel="Screen share quality"
           className="p-2 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl text-xs space-y-1 animate-in fade-in duration-150"
         >
@@ -327,6 +327,7 @@ export function RoomControlBar({
           </p>
           {(
             [
+              ["movie", "🎬 Movie (1080p, best for films)"],
               ["high", "High (1080p 30fps)"],
               ["high60", "High (1080p 60fps)"],
               ["balanced", "Balanced (720p 30fps)"],
@@ -351,6 +352,12 @@ export function RoomControlBar({
               {label}
             </button>
           ))}
+          {qualityMode === "movie" && (
+            <p className="px-2 py-1.5 text-[11px] leading-relaxed text-gray-300">
+              Share the VLC window or the movie tab, and enable audio in the browser picker
+              (“Share tab audio” / system audio) so everyone hears the film.
+            </p>
+          )}
         </AnchoredPopover>
       )}
 
