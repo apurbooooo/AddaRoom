@@ -21,8 +21,14 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
 
+  const readerRef = useRef<{ reset: () => void } | null>(null);
+  const onCodeRef = useRef(onCode);
+  onCodeRef.current = onCode;
+
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
+    try { readerRef.current?.reset(); } catch {}
+    readerRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   }, []);
@@ -46,9 +52,9 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
       setFoundCode(code);
       setState("found");
       stopCamera();
-      window.setTimeout(() => onCode(code), 450);
+      window.setTimeout(() => onCodeRef.current(code), 450);
     },
-    [onCode, stopCamera],
+    [stopCamera],
   );
 
   useEffect(() => {
@@ -88,53 +94,16 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
 
         setState("scanning");
 
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        // ZXing decodes dense/screen QR codes far more reliably than the
-        // browser BarcodeDetector or jsQR alone; jsQR stays as backup.
-        const [zxing, jsQRModule] = await Promise.all([import("@zxing/library"), import("jsqr")]);
-        const reader = new zxing.QRCodeReader();
-        const jsQR = jsQRModule.default;
-        let lastScanAt = 0;
-        let frameCount = 0;
-
-        const loop = (now: number) => {
-          if (cancelled || foundRef.current) return;
-          rafRef.current = requestAnimationFrame(loop);
-          if (now - lastScanAt < 60) return;
-          lastScanAt = now;
-          if (!video.videoWidth || !ctx) return;
-          frameCount += 1;
-          // Alternate full frame and center crop: the viewfinder crop can
-          // miss a code held off-center, the full frame can miss a small one.
-          if (frameCount % 2 === 0) {
-            const scale = Math.min(1, 1280 / video.videoWidth);
-            canvas.width = Math.round(video.videoWidth * scale);
-            canvas.height = Math.round(video.videoHeight * scale);
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          } else {
-            const side = Math.min(video.videoWidth, video.videoHeight);
-            const out = Math.min(900, side);
-            canvas.width = out;
-            canvas.height = out;
-            ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, out, out);
-          }
-          try {
-            const source = new zxing.HTMLCanvasElementLuminanceSource(canvas);
-            const bitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(source));
-            const result = reader.decode(bitmap);
-            if (result?.getText()) {
-              handlePayload(result.getText());
-              return;
-            }
-          } catch {
-            // NotFoundException on frames without a code: keep scanning.
-          }
-          const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const fallback = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
-          if (fallback?.data) handlePayload(fallback.data);
-        };
-        rafRef.current = requestAnimationFrame(loop);
+        // Let ZXing drive decoding from the video element itself (the
+        // proven path used by scanner apps); our own canvas loop proved
+        // unreliable on iOS.
+        const { BrowserQRCodeReader } = await import("@zxing/library");
+        if (cancelled) return;
+        const reader = new BrowserQRCodeReader(60);
+        readerRef.current = reader;
+        await reader.decodeFromStream(stream, video, (result) => {
+          if (result?.getText()) handlePayload(result.getText());
+        });
       } catch (err) {
         if (cancelled) return;
         const name = err instanceof DOMException ? err.name : "";
