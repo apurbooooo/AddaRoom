@@ -88,3 +88,85 @@ export function krispProcessorOptions(hardwareConcurrency?: number): KrispProces
 export function micNoiseSuppression(browserNoiseEnabled: boolean, krispRequested: boolean): boolean {
   return browserNoiseEnabled && !krispRequested;
 }
+
+/** Krisp lifecycle: "pending" = requested ON but mic muted/absent. */
+export type KrispState = "off" | "pending" | "loading" | "on" | "unsupported" | "failed";
+
+/**
+ * What clicking the Krisp toggle should do. Every requested state —
+ * including "failed" — turns OFF (preference cleared); retrying a failed
+ * start is a separate explicit action, never the toggle itself, so the
+ * error state is always escapable in one click. "unsupported" only
+ * allows clearing a saved preference.
+ */
+export function krispToggleAction(
+  state: KrispState,
+  requested: boolean,
+): "enable" | "disable" | "none" {
+  if (state === "on" || state === "pending" || state === "loading" || state === "failed") {
+    return "disable";
+  }
+  if (state === "unsupported") return requested ? "disable" : "none";
+  return requested ? "disable" : "enable";
+}
+
+/**
+ * What the bottom NR/Krisp pill controls. While Krisp is requested in
+ * any form (on/pending/loading/failed) the pill is the Krisp switch —
+ * it must never silently flip basic browser NR underneath a Krisp
+ * label or error. Only with Krisp fully off does it toggle basic NR.
+ */
+export function noisePillAction(
+  state: KrispState,
+  requested: boolean,
+): "krisp" | "basic-noise" {
+  if (requested || state === "on" || state === "pending" || state === "loading" || state === "failed") {
+    return "krisp";
+  }
+  return "basic-noise";
+}
+
+export interface KrispTrackLike {
+  getProcessor?: unknown;
+  setProcessor?: unknown;
+  mediaStreamTrack?: {
+    readyState?: string;
+    enabled?: boolean;
+    muted?: boolean;
+  } | null;
+}
+
+/**
+ * A track Krisp may attach to right now: a real LiveKit local audio
+ * track (processor API present — this rejects stray values like a DOM
+ * click event passed as an override) whose media track is live,
+ * enabled, and not source-muted. Anything else (muted, never
+ * published, permission denied, ended) means "pending": preload only,
+ * never attempt attach/init that could fail into the error state.
+ */
+export function isUsableKrispMicTrack(track: unknown): boolean {
+  if (!track || typeof track !== "object") return false;
+  const candidate = track as KrispTrackLike;
+  if (typeof candidate.getProcessor !== "function") return false;
+  if (typeof candidate.setProcessor !== "function") return false;
+  const media = candidate.mediaStreamTrack;
+  if (!media) return false;
+  if (media.readyState !== undefined && media.readyState !== "live") return false;
+  if (media.enabled === false) return false;
+  if (media.muted === true) return false;
+  return true;
+}
+
+/**
+ * Resolve the enable target: a usable override wins; an unusable or
+ * bogus override (e.g. a click event) falls back to the room's mic
+ * track; no usable track at all returns null → caller goes pending.
+ */
+export function resolveKrispEnableTarget<T>(
+  overrideTrack: T | null | undefined,
+  roomMicTrack: T | null | undefined,
+): T | null {
+  if (isUsableKrispMicTrack(overrideTrack)) return overrideTrack as T;
+  if (isUsableKrispMicTrack(roomMicTrack)) return roomMicTrack as T;
+  return null;
+}

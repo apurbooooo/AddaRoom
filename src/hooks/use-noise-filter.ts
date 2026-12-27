@@ -5,15 +5,18 @@ import type { LocalAudioTrack, Room } from "livekit-client";
 import { Track } from "livekit-client";
 import type { KrispNoiseFilterProcessor } from "@livekit/krisp-noise-filter";
 import {
+  isUsableKrispMicTrack,
   krispProcessorOptions,
+  krispToggleAction,
   loadKrispPreference,
   micNoiseSuppression,
+  resolveKrispEnableTarget,
   saveKrispPreference,
   shouldIdlePreloadKrisp,
+  type KrispState,
 } from "@/lib/krisp";
 
-/** "pending" = user turned it ON but mic is muted/absent; applies on unmute. */
-export type KrispState = "off" | "pending" | "loading" | "on" | "unsupported" | "failed";
+export type { KrispState };
 
 // Module-level cache: the Krisp bundle (model included, several MB) is
 // downloaded and the processor constructed at most once per page load,
@@ -131,6 +134,8 @@ export interface UseNoiseFilterResult {
   /** Warm the Krisp module/processor in the background (idempotent). */
   preloadKrisp: () => void;
   krispErrorMessage: string | null;
+  /** Background preload failed; soft note only, retried on unmute. */
+  krispPreloadFailed: boolean;
   toggleKrisp: (overrideTrack?: LocalAudioTrack | null) => Promise<boolean>;
   setKrispEnabled: (enabled: boolean, overrideTrack?: LocalAudioTrack | null) => Promise<boolean>;
   reapplyKrispIfNeeded: (track?: LocalAudioTrack | null) => Promise<void>;
@@ -164,6 +169,9 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     !isKrispDynamicallySupported() ? "unsupported" : loadKrispPreference() ? "pending" : "off"
   );
   const [krispErrorMessage, setKrispErrorMessage] = useState<string | null>(null);
+  const [krispPreloadFailed, setKrispPreloadFailed] = useState(false);
+  const krispStateRef = useRef<KrispState>(krispState);
+  useEffect(() => { krispStateRef.current = krispState; }, [krispState]);
 
   const processorRef = useRef<KrispNoiseFilterProcessor | null>(null);
   const krispRequestedRef = useRef<boolean>(loadKrispPreference());
@@ -181,10 +189,15 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
   const preloadKrisp = useCallback(() => {
     if (!isKrispDynamicallySupported()) return;
-    // Fire-and-forget warm-up; failures surface only on real enable.
+    // Fire-and-forget warm-up. A preload failure is a soft note only —
+    // it must never push a muted mic into the hard error state; the
+    // real enable on unmute retries the load.
     loadKrispProcessor()
-      .then((processor) => { processorRef.current = processor; })
-      .catch(() => {});
+      .then((processor) => {
+        processorRef.current = processor;
+        setKrispPreloadFailed(false);
+      })
+      .catch(() => { setKrispPreloadFailed(true); });
   }, []);
 
   // Background preload once in a room, at idle time, so the first enable
@@ -225,19 +238,29 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     return next;
   }, [isNoiseEnabled, setNoiseEnabled]);
 
-  const getLocalMicrophoneTrack = useCallback((): LocalAudioTrack | null => {
+  // Raw mic publication track (may be muted/ended) — for cleanup and
+  // constraint restore only. Never falls back to other audio
+  // publications: screen-share audio is not a microphone.
+  const getRawMicrophoneTrack = useCallback((): LocalAudioTrack | null => {
     const currentRoom = roomRef.current;
     if (!currentRoom) return null;
     const pub = currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
     if (pub?.track && pub.track.kind === Track.Kind.Audio) {
       return pub.track as LocalAudioTrack;
     }
-    for (const p of currentRoom.localParticipant.audioTrackPublications.values()) {
-      if (p.track && p.track.kind === Track.Kind.Audio) {
-        return p.track as LocalAudioTrack;
-      }
-    }
     return null;
+  }, []);
+
+  // A mic track Krisp may attach to right now: published, unmuted,
+  // live and enabled. Muted/absent/permission-denied returns null so
+  // enabling goes to "pending" instead of failing on attach.
+  const getLocalMicrophoneTrack = useCallback((): LocalAudioTrack | null => {
+    const currentRoom = roomRef.current;
+    if (!currentRoom) return null;
+    const pub = currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
+    if (!pub?.track || pub.isMuted) return null;
+    const track = pub.track as LocalAudioTrack;
+    return isUsableKrispMicTrack(track) ? track : null;
   }, []);
 
   // Best-effort: while Krisp runs, browser noiseSuppression comes off the
@@ -263,9 +286,13 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
             console.warn("[useNoiseFilter] Failed to disable Krisp processor:", err);
           }
         }
-        await applyMicNoiseSuppression(overrideTrack ?? getLocalMicrophoneTrack(), false);
+        await applyMicNoiseSuppression(
+          isUsableKrispMicTrack(overrideTrack) ? (overrideTrack as LocalAudioTrack) : getRawMicrophoneTrack(),
+          false,
+        );
         setKrispState(isKrispDynamicallySupported() ? "off" : "unsupported");
         setKrispErrorMessage(null);
+        setKrispPreloadFailed(false);
         return false;
       }
 
@@ -281,10 +308,12 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         return false;
       }
 
-      const targetTrack = overrideTrack ?? getLocalMicrophoneTrack();
+      // Only a live, unmuted mic track may be attached to. A bogus
+      // override (e.g. a DOM click event leaking through onClick) or a
+      // muted/absent/denied mic resolves to null → pending + preload,
+      // never an attach attempt that fails into the error state.
+      const targetTrack = resolveKrispEnableTarget(overrideTrack, getLocalMicrophoneTrack());
       if (!targetTrack) {
-        // Mic muted/absent: show ON-pending (not OFF) and warm the model
-        // now so unmuting applies Krisp with no download wait.
         setKrispState("pending");
         preloadKrisp();
         return false;
@@ -310,11 +339,21 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
           await applyMicNoiseSuppression(targetTrack, true);
           setKrispState("on");
           setKrispErrorMessage(null);
+          setKrispPreloadFailed(false);
           return true;
         }
         throw new Error("Krisp processor attached but isEnabled() returned false.");
       } catch (err: any) {
         if (generation !== krispGenerationRef.current) return false;
+        if (!isUsableKrispMicTrack(targetTrack) || !getLocalMicrophoneTrack()) {
+          // Mic muted/removed while Krisp was starting: back to
+          // pending with a soft note, retry on unmute — no hard error
+          // for a mic that isn't on.
+          setKrispState("pending");
+          setKrispErrorMessage(null);
+          setKrispPreloadFailed(true);
+          return false;
+        }
         console.warn("[useNoiseFilter] Krisp activation failed:", err);
         // Mic keeps working with basic browser NR; preference stays on so
         // the toggle reads Retry and a later unmute/retry can succeed.
@@ -335,25 +374,26 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         return false;
       }
     },
-    [getLocalMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression]
+    [getLocalMicrophoneTrack, getRawMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression]
   );
 
   const toggleKrisp = useCallback(
     async (overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
-      // On / pending / loading -> off (loading is cancellable, not a dead
-      // button). Off / failed -> on (failed = retry).
-      if (krispState === "on" || krispState === "pending" || krispState === "loading") {
-        return await setKrispEnabled(false, overrideTrack);
-      }
-      return await setKrispEnabled(true, overrideTrack);
+      // Every requested state turns OFF — on/pending/loading (loading
+      // is cancellable via the generation counter) and failed (the
+      // error state must be escapable; Retry is its own button).
+      const action = krispToggleAction(krispStateRef.current, krispRequestedRef.current);
+      if (action === "disable") return await setKrispEnabled(false, overrideTrack);
+      if (action === "enable") return await setKrispEnabled(true, overrideTrack);
+      return false;
     },
-    [krispState, setKrispEnabled]
+    [setKrispEnabled]
   );
 
   const reapplyKrispIfNeeded = useCallback(
     async (track?: LocalAudioTrack | null): Promise<void> => {
       if (!krispRequestedRef.current) return;
-      const targetTrack = track ?? getLocalMicrophoneTrack();
+      const targetTrack = resolveKrispEnableTarget(track, getLocalMicrophoneTrack());
       if (!targetTrack) {
         setKrispState("pending");
         preloadKrisp();
@@ -393,7 +433,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       }
     }
 
-    const track = getLocalMicrophoneTrack();
+    const track = getRawMicrophoneTrack();
     if (track) {
       try {
         if (track.getProcessor()) {
@@ -404,7 +444,8 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
     setKrispState(krispRequestedRef.current ? "pending" : "off");
     setKrispErrorMessage(null);
-  }, [getLocalMicrophoneTrack]);
+    setKrispPreloadFailed(false);
+  }, [getRawMicrophoneTrack]);
 
   // No destroy on unmount: the cached processor/module make rejoining a
   // room (or remounting this hook) instant. cleanupKrisp() on leave/end
@@ -423,6 +464,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     isKrispSupported,
     preloadKrisp,
     krispErrorMessage,
+    krispPreloadFailed,
     toggleKrisp,
     setKrispEnabled,
     reapplyKrispIfNeeded,

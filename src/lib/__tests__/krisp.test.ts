@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  isUsableKrispMicTrack,
   KRISP_STORAGE_KEY,
+  krispToggleAction,
+  noisePillAction,
+  resolveKrispEnableTarget,
   krispProcessorOptions,
   loadKrispPreference,
   micNoiseSuppression,
@@ -82,5 +86,71 @@ describe("micNoiseSuppression (no double processing)", () => {
     expect(micNoiseSuppression(true, true)).toBe(false);
     expect(micNoiseSuppression(false, false)).toBe(false);
     expect(micNoiseSuppression(false, true)).toBe(false);
+  });
+});
+
+describe("krispToggleAction (failed state is escapable)", () => {
+  it("turns OFF from every requested state, including failed", () => {
+    for (const state of ["on", "pending", "loading", "failed"] as const) {
+      expect(krispToggleAction(state, true)).toBe("disable");
+    }
+  });
+  it("enables only from off with no saved request", () => {
+    expect(krispToggleAction("off", false)).toBe("enable");
+    expect(krispToggleAction("off", true)).toBe("disable");
+  });
+  it("unsupported only allows clearing a saved preference", () => {
+    expect(krispToggleAction("unsupported", true)).toBe("disable");
+    expect(krispToggleAction("unsupported", false)).toBe("none");
+  });
+});
+
+describe("noisePillAction (pill never flips basic NR under a Krisp label)", () => {
+  it("controls Krisp while requested/on/pending/loading/failed", () => {
+    for (const state of ["on", "pending", "loading", "failed"] as const) {
+      expect(noisePillAction(state, true)).toBe("krisp");
+      expect(noisePillAction(state, false)).toBe("krisp");
+    }
+    expect(noisePillAction("off", true)).toBe("krisp");
+  });
+  it("controls basic NR only when Krisp is fully off", () => {
+    expect(noisePillAction("off", false)).toBe("basic-noise");
+    expect(noisePillAction("unsupported", false)).toBe("basic-noise");
+  });
+});
+
+describe("isUsableKrispMicTrack / resolveKrispEnableTarget (muted enable -> pending)", () => {
+  const liveTrack = () => ({
+    getProcessor: () => null,
+    setProcessor: async () => {},
+    mediaStreamTrack: { readyState: "live", enabled: true, muted: false },
+  });
+
+  it("accepts a live, enabled, unmuted mic track", () => {
+    expect(isUsableKrispMicTrack(liveTrack())).toBe(true);
+  });
+  it("rejects muted, disabled, ended, and absent tracks", () => {
+    const muted = liveTrack(); muted.mediaStreamTrack.muted = true;
+    const disabled = liveTrack(); disabled.mediaStreamTrack.enabled = false;
+    const ended = liveTrack(); ended.mediaStreamTrack.readyState = "ended";
+    for (const track of [muted, disabled, ended, null, undefined]) {
+      expect(isUsableKrispMicTrack(track)).toBe(false);
+      expect(resolveKrispEnableTarget(track, null)).toBeNull();
+    }
+  });
+  it("rejects a DOM click event leaking in as the override track", () => {
+    const clickEvent = { type: "click", target: {}, preventDefault: () => {} };
+    expect(isUsableKrispMicTrack(clickEvent)).toBe(false);
+    // Falls back to the room mic; with no mic (muted) resolves to null
+    // so the caller goes pending instead of failing on attach.
+    const roomMic = liveTrack();
+    expect(resolveKrispEnableTarget<unknown>(clickEvent, roomMic)).toBe(roomMic);
+    expect(resolveKrispEnableTarget(clickEvent, null)).toBeNull();
+  });
+  it("prefers a usable override, else the room mic", () => {
+    const override = liveTrack();
+    const roomMic = liveTrack();
+    expect(resolveKrispEnableTarget(override, roomMic)).toBe(override);
+    expect(resolveKrispEnableTarget(null, roomMic)).toBe(roomMic);
   });
 });

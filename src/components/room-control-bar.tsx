@@ -34,6 +34,7 @@ import { soundManager } from "@/lib/sound-effects";
 import { isScreenShareSupported, shareQualityOption } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
+import { noisePillAction } from "@/lib/krisp";
 
 interface RoomControlBarProps {
   isMicEnabled: boolean;
@@ -55,6 +56,7 @@ interface RoomControlBarProps {
   isKrispSupported?: boolean;
   onPreloadKrisp?: () => void;
   krispErrorMessage?: string | null;
+  krispPreloadFailed?: boolean;
   micLevel?: number;
   microphoneDevices?: MediaDeviceInfo[];
   selectedMicId?: string;
@@ -68,6 +70,7 @@ interface RoomControlBarProps {
   onToggleChat: () => void;
   onToggleNoise: () => void;
   onToggleKrisp?: () => void;
+  onRetryKrisp?: () => void;
   onSelectMicrophone?: (deviceId: string) => void;
   onToggleFullscreen: () => void;
   onOpenInvite: () => void;
@@ -188,6 +191,7 @@ export function RoomControlBar({
   isKrispSupported = true,
   onPreloadKrisp,
   krispErrorMessage = null,
+  krispPreloadFailed = false,
   micLevel = 0,
   microphoneDevices = [],
   selectedMicId = "",
@@ -201,6 +205,7 @@ export function RoomControlBar({
   onToggleChat,
   onToggleNoise,
   onToggleKrisp,
+  onRetryKrisp,
   onSelectMicrophone,
   onToggleFullscreen,
   onOpenInvite,
@@ -227,6 +232,13 @@ export function RoomControlBar({
   const reactionsList = ["❤️", "😂", "👏", "😮", "👍", "🔥"];
   // Optimistic Krisp intent: pending/loading already read as ON.
   const krispOn = krispState === "on" || krispState === "pending" || krispState === "loading" || isKrispRequested;
+  // Bottom pill: while Krisp is requested (incl. failed) it switches
+  // Krisp, never basic NR underneath a Krisp label/error.
+  const pillControlsKrisp = noisePillAction(krispState, isKrispRequested) === "krisp";
+  const handleNoisePillClick = () => {
+    if (pillControlsKrisp) onToggleKrisp?.();
+    else onToggleNoise();
+  };
 
   // Opening audio settings = likely Krisp intent: warm the model now so
   // flipping the toggle is instant (also on hover/focus of the buttons).
@@ -451,10 +463,16 @@ export function RoomControlBar({
                   </div>
                 </div>
                 <button
-                  onClick={onToggleKrisp}
-                  disabled={krispState === "unsupported"}
+                  onClick={() => onToggleKrisp?.()}
+                  disabled={krispState === "unsupported" && !isKrispRequested}
                   aria-pressed={krispOn}
-                  title={krispState === "loading" ? "Preparing Krisp AI — tap to cancel" : undefined}
+                  title={
+                    krispState === "loading"
+                      ? "Preparing Krisp AI — tap to cancel"
+                      : krispState === "failed"
+                        ? "Krisp couldn't start — tap to turn off"
+                        : undefined
+                  }
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
                     krispState === "unsupported"
                       ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
@@ -496,14 +514,37 @@ export function RoomControlBar({
                   </p>
                 )}
                 {krispState === "failed" && (
-                  <p className="text-rose-400 font-medium leading-tight">
-                    {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
-                  </p>
+                  <>
+                    <p className="text-rose-400 font-medium leading-tight">
+                      {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onRetryKrisp?.()}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[36px]"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleKrisp?.()}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#333] transition-colors min-h-[36px]"
+                      >
+                        Turn off
+                      </button>
+                    </div>
+                  </>
                 )}
                 {krispState === "pending" && (
                   <p className="text-emerald-400 font-medium flex items-center gap-1">
                     <Check className="w-3.5 h-3.5 flex-shrink-0" />
                     On — will apply when you unmute.
+                    {krispPreloadFailed && (
+                      <span className="text-gray-300 font-normal">
+                        Still preparing in the background — it will retry when you unmute.
+                      </span>
+                    )}
                   </p>
                 )}
                 {krispState === "off" && (
@@ -580,40 +621,55 @@ export function RoomControlBar({
 
           {/* Noise Reduction Quick Toggle Button */}
           <button
-            onClick={onToggleNoise}
+            onClick={handleNoisePillClick}
             onMouseEnter={() => onPreloadKrisp?.()}
             onFocus={() => onPreloadKrisp?.()}
+            aria-pressed={pillControlsKrisp ? krispOn : isNoiseEnabled}
             className={`flex items-center gap-1.5 px-2.5 py-3 rounded-2xl transition-colors min-w-[48px] min-h-[48px] flex-shrink-0 ${
-              krispOn
-                ? "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
+              pillControlsKrisp
+                ? krispState === "failed"
+                  ? "bg-rose-500/15 text-rose-300 border border-rose-500/40 hover:bg-rose-500/25"
+                  : "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
                 : isNoiseEnabled
                 ? "bg-brand/15 text-brand border border-brand/40 hover:bg-brand/25"
                 : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:text-gray-300 hover:bg-[#2a2a2a]"
             }`}
             title={
-              krispOn
-                ? "Krisp AI noise cancellation on"
+              pillControlsKrisp
+                ? krispState === "failed"
+                  ? "Krisp AI couldn't start — tap to turn Krisp off"
+                  : krispState === "pending"
+                    ? "Krisp AI on — applies when you unmute. Tap to turn Krisp off"
+                    : "Krisp AI noise cancellation on — tap to turn Krisp off"
                 : isNoiseEnabled
-                ? "Basic browser noise reduction On"
-                : "Noise reduction Off"
+                ? "Basic browser noise reduction On — tap to turn off"
+                : "Noise reduction Off — tap to turn on"
             }
             aria-label={
-              krispOn
-                ? "Krisp AI noise cancellation on"
+              pillControlsKrisp
+                ? krispState === "failed"
+                  ? "Krisp AI couldn't start, tap to turn Krisp off"
+                  : "Krisp AI noise cancellation on, tap to turn Krisp off"
                 : isNoiseEnabled
                 ? "Noise Reduction On"
                 : "Noise Reduction Off"
             }
           >
-            {krispOn ? (
-              <Sparkles className="w-5 h-5 text-brand" />
+            {pillControlsKrisp ? (
+              <Sparkles className={`w-5 h-5 ${krispState === "failed" ? "text-rose-300" : "text-brand"}`} />
             ) : isNoiseEnabled ? (
               <Ear className="w-5 h-5" />
             ) : (
               <EarOff className="w-5 h-5" />
             )}
             <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">
-              {krispOn ? "Krisp ON" : isNoiseEnabled ? "NR On" : "NR Off"}
+              {pillControlsKrisp
+                ? krispState === "failed"
+                  ? "Krisp error"
+                  : "Krisp ON"
+                : isNoiseEnabled
+                  ? "NR On"
+                  : "NR Off"}
             </span>
           </button>
 
@@ -919,14 +975,14 @@ export function RoomControlBar({
                           : krispState === "unsupported"
                           ? "Unsupported on this browser"
                           : krispState === "failed"
-                          ? "Couldn't start — tap Retry"
+                          ? "Couldn't start — Retry or turn off below"
                           : "Voice isolation & deep noise removal"}
                       </p>
                     </div>
                   </div>
                   <button
-                    onClick={onToggleKrisp}
-                    disabled={krispState === "unsupported"}
+                    onClick={() => onToggleKrisp?.()}
+                    disabled={krispState === "unsupported" && !isKrispRequested}
                     aria-pressed={krispOn}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] flex items-center justify-center gap-1.5 ${
                       krispState === "unsupported"
@@ -939,9 +995,27 @@ export function RoomControlBar({
                     }`}
                   >
                     {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {krispOn ? "ON" : krispState === "failed" ? "Retry" : "OFF"}
+                    {krispOn ? "ON" : "OFF"}
                   </button>
                 </div>
+                {krispState === "failed" && (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onRetryKrisp?.()}
+                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-brand text-black min-h-[38px]"
+                    >
+                      Retry Krisp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleKrisp?.()}
+                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-[#1a1a1a] text-gray-200 border border-[#333] min-h-[38px]"
+                    >
+                      Turn off
+                    </button>
+                  </div>
+                )}
 
                 {/* WebRTC Browser Noise Tile */}
                 <div className="p-3.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">

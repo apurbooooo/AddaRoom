@@ -437,7 +437,9 @@ export function RoomView({
     isKrispSupported,
     preloadKrisp,
     krispErrorMessage,
+    krispPreloadFailed,
     toggleKrisp,
+    setKrispEnabled,
     reapplyKrispIfNeeded,
     cleanupKrisp,
   } = useNoiseFilter({ room });
@@ -1062,7 +1064,16 @@ export function RoomView({
         updateRemotes();
         return;
       }
-      if (pub.source === Track.Source.Microphone) setIsMicEnabled(true);
+      if (pub.source === Track.Source.Microphone) {
+        setIsMicEnabled(true);
+        // Krisp requested while muted sits in "pending"; unmuting an
+        // existing publication must apply it (no new publish event).
+        if (pub.track) {
+          reapplyKrispIfNeeded(pub.track as LocalAudioTrack).catch((error) => {
+            logDiagnostic("Krisp reapply failed after unmute", error);
+          });
+        }
+      }
       if (pub.source === Track.Source.Camera) {
         setIsVideoEnabled(Boolean(pub.track) && !Boolean(pub.isMuted));
       }
@@ -2631,6 +2642,7 @@ export function RoomView({
         isKrispSupported={isKrispSupported}
         onPreloadKrisp={preloadKrisp}
         krispErrorMessage={krispErrorMessage}
+        krispPreloadFailed={krispPreloadFailed}
         selectedMicId={selectedMicId}
         onToggleMic={handleToggleMic}
         onToggleVideo={handleToggleVideo}
@@ -2648,7 +2660,8 @@ export function RoomView({
           setUnreadCount(0);
         }}
         onToggleNoise={handleToggleNoise}
-        onToggleKrisp={toggleKrisp}
+        onToggleKrisp={() => { void toggleKrisp(); }}
+        onRetryKrisp={() => { void setKrispEnabled(true); }}
         onSelectMicrophone={handleSelectMicrophone}
         onToggleFullscreen={handleFullscreenAction}
         onOpenInvite={() => setIsInviteOpen(true)}
