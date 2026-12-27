@@ -39,7 +39,7 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { getScreenShareOptions, getScreenSharePublishOptions, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
+import { getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode } from "@/lib/media-constraints";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -1661,6 +1661,19 @@ export function RoomView({
             Track.Source.ScreenShareAudio,
           );
           setScreenAudioAvailable(!!audioPublication?.track);
+          if (!audioPublication?.track) {
+            pushToast(
+              "error",
+              "You're sharing without sound — friends can't hear it. Stop and share again, and in Chrome/Edge pick the tab/window and tick \"Share tab audio\" (whole-screen shares often have no audio).",
+              "screen-share-audio",
+            );
+          } else if (isFirefoxBrowser()) {
+            pushToast(
+              "info",
+              "Firefox screen audio can sound robotic or drop out. For clear movie sound, share from Chrome/Edge (tick \"Share tab audio\") or use the 🎬 movie stream.",
+              "screen-share-audio",
+            );
+          }
           if (!room.localParticipant.isScreenShareEnabled) {
             pushToast("error", "Screen sharing did not start. Check the browser picker and try again.", "screen-share");
           }

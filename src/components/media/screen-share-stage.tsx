@@ -146,13 +146,13 @@ export function ScreenShareStage({
         const attachTrack = () => {
             screenTrackPub = participant.getTrackPublication(Track.Source.ScreenShare);
             if (screenTrackPub && screenTrackPub.track && videoRef.current) {
-                screenTrackPub.track.attach(videoRef.current);
+                if (!screenTrackPub.track.attachedElements.includes(videoRef.current)) screenTrackPub.track.attach(videoRef.current);
             }
 
             // Check for screen audio
             screenAudioPub = participant.getTrackPublication(Track.Source.ScreenShareAudio);
             if (screenAudioPub?.track && audioRef.current && !isLocal) {
-                screenAudioPub.track.attach(audioRef.current);
+                if (!screenAudioPub.track.attachedElements.includes(audioRef.current)) screenAudioPub.track.attach(audioRef.current);
                 audioRef.current.play().catch(() => {});
             }
         };
@@ -161,11 +161,11 @@ export function ScreenShareStage({
 
         const handleTrackSubscribed = (track: any) => {
             if (track.source === Track.Source.ScreenShare && videoRef.current) {
-                track.attach(videoRef.current);
+                if (!track.attachedElements.includes(videoRef.current)) track.attach(videoRef.current);
                 screenTrackPub = participant.getTrackPublication(Track.Source.ScreenShare);
             }
             if (track.source === Track.Source.ScreenShareAudio && audioRef.current && !isLocal) {
-                track.attach(audioRef.current);
+                if (!track.attachedElements.includes(audioRef.current)) track.attach(audioRef.current);
                 audioRef.current.play().catch(() => {});
                 screenAudioPub = participant.getTrackPublication(Track.Source.ScreenShareAudio);
             }
@@ -246,11 +246,15 @@ export function ScreenShareStage({
 
     // Smoothly ramp share-audio volume toward the ducking target.
     // Manual mute (isMuted) always wins via the muted attribute.
+    // Interval, NOT requestAnimationFrame: rAF pauses when the tab is
+    // hidden / during fullscreen transitions, which left volume stuck
+    // ducked (movie sound "disappearing"). The interval also acts as a
+    // watchdog — target 1 always restores full volume within ~1s.
     useEffect(() => {
         if (isLocal) return;
-        let frame = 0;
         let last = performance.now();
-        const tick = (now: number) => {
+        const tick = () => {
+            const now = performance.now();
             const audio = audioRef.current;
             if (audio) {
                 const target = duckTargetVolume({
@@ -261,12 +265,20 @@ export function ScreenShareStage({
                     now: Date.now(),
                 });
                 audio.volume = rampVolume(audio.volume, target, now - last);
+                // Watchdog: never sit below full volume when not ducking.
+                if (target === 1 && audio.volume < 0.99 && now - last > 1000) audio.volume = 1;
             }
             last = now;
-            frame = requestAnimationFrame(tick);
         };
-        frame = requestAnimationFrame(tick);
-        return () => cancelAnimationFrame(frame);
+        const timer = setInterval(tick, 60);
+        const restore = () => { const a = audioRef.current; if (a && !anyoneSpeaking) { /* next tick restores */ } };
+        document.addEventListener("visibilitychange", restore);
+        document.addEventListener("fullscreenchange", restore);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", restore);
+            document.removeEventListener("fullscreenchange", restore);
+        };
     }, [isLocal, viewingOptions, anyoneSpeaking]);
 
     // Report zoom presence to the sharer: immediately on threshold

@@ -76,7 +76,16 @@ export function isScreenShareSupported(): boolean {
 export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShareCaptureOptions {
   // Ask the browser picker to offer system/tab audio. The browser still decides
   // whether the selected source can provide an audio track.
-  const audio = true;
+  // Clean capture for every mode: voice processing (echo cancel / noise
+  // suppression / AGC) on movie audio causes robotic, pumping sound —
+  // worst in Firefox. Stereo 48kHz ideal where the browser supports it.
+  const audio = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: { ideal: 2 },
+    sampleRate: { ideal: 48000 },
+  };
   const systemAudio = "include" as const;
 
   switch (mode) {
@@ -85,12 +94,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       // clean stereo audio with no voice processing, and tell the encoder
       // this is motion content, not text.
       return {
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: 2,
-        },
+audio,
         systemAudio,
         contentHint: "motion",
         resolution: {
@@ -112,12 +116,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       };
     case "high60":
       return {
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: 2,
-        },
+audio,
         systemAudio,
         contentHint: "motion",
         resolution: {
@@ -183,7 +182,7 @@ export function getScreenSharePublishOptions(
       };
     case "movie":
       return {
-        screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: "high" },
+        screenShareEncoding: { maxBitrate: 6_500_000, maxFramerate: 30, priority: "high" },
         simulcast: true,
         screenShareSimulcastLayers: [
           new VideoPreset(640, 360, 600_000, 30),
@@ -204,6 +203,10 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 2_500_000, 30),
         ],
         degradationPreference: "maintain-resolution",
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
       };
     case "balanced":
       return {
@@ -211,15 +214,36 @@ export function getScreenSharePublishOptions(
         simulcast: true,
         screenShareSimulcastLayers: [new VideoPreset(640, 360, 600_000, 30)],
         degradationPreference: "maintain-resolution",
+        audioPreset: { maxBitrate: 160_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
       };
     case "saver":
       return {
         screenShareEncoding: { maxBitrate: 800_000, maxFramerate: 20, priority: "medium" },
         simulcast: false,
         degradationPreference: "maintain-framerate",
+        audioPreset: { maxBitrate: 128_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
       };
     case "auto":
     default:
-      return undefined;
+      // Even Auto keeps clean stereo audio publishing.
+      return {
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
+        forceStereo: true,
+        dtx: false,
+        red: false,
+      };
   }
+}
+
+/** Firefox screen-audio capture is notoriously robotic/limited. */
+export function isFirefoxBrowser(
+  ua: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): boolean {
+  return /firefox|fxios/i.test(ua);
 }

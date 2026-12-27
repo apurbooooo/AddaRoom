@@ -28,7 +28,7 @@ describe("screen share capture presets", () => {
   });
 
   it("leaves capture quality to the browser in Auto mode", () => {
-    expect(getScreenShareOptions("auto")).toEqual({ audio: true, systemAudio: "include" });
+    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
   });
 
   it("Movie mode captures 1080p30 motion content with clean stereo audio", () => {
@@ -40,14 +40,15 @@ describe("screen share capture presets", () => {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
-      channelCount: 2,
+      channelCount: { ideal: 2 },
+      sampleRate: { ideal: 48000 },
     });
   });
 
-  it("Movie mode publishes 8 Mbps with simulcast layers and stereo audio", () => {
+  it("Movie mode publishes 6.5 Mbps with simulcast layers and stereo audio", () => {
     const publish = getScreenSharePublishOptions("movie");
     expect(publish?.screenShareEncoding).toEqual({
-      maxBitrate: 8_000_000,
+      maxBitrate: 6_500_000,
       maxFramerate: 30,
       priority: "high",
     });
@@ -62,8 +63,12 @@ describe("screen share capture presets", () => {
     expect(publish?.red).toBe(false);
   });
 
-  it("Auto keeps LiveKit publish defaults", () => {
-    expect(getScreenSharePublishOptions("auto")).toBeUndefined();
+  it("Auto still publishes clean stereo audio (DTX/RED off)", () => {
+    const publish = getScreenSharePublishOptions("auto");
+    expect(publish?.audioPreset?.maxBitrate).toBe(192_000);
+    expect(publish?.forceStereo).toBe(true);
+    expect(publish?.dtx).toBe(false);
+    expect(publish?.red).toBe(false);
   });
 
   it("defaults to 1080p60, listed first, Movie kept in the picker", () => {
