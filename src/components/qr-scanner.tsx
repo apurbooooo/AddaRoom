@@ -6,20 +6,6 @@ import { parseRoomCodeFromQr } from "@/lib/qr-scan";
 
 type ScannerState = "starting" | "scanning" | "found" | "error";
 
-interface BarcodeDetectorLike {
-  detect(source: CanvasImageSource): Promise<Array<{ rawValue?: string }>>;
-}
-
-function getBarcodeDetector(): BarcodeDetectorLike | null {
-  const ctor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => BarcodeDetectorLike }).BarcodeDetector;
-  if (!ctor) return null;
-  try {
-    return new ctor({ formats: ["qr_code"] });
-  } catch {
-    return null;
-  }
-}
-
 export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (code: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -102,52 +88,51 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
 
         setState("scanning");
 
-        const detector = getBarcodeDetector();
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        // Always load jsQR: some browsers expose BarcodeDetector but fail
-        // to decode dense QR codes, so jsQR runs as a parallel fallback.
-        const jsQR = (await import("jsqr")).default;
+        // ZXing decodes dense/screen QR codes far more reliably than the
+        // browser BarcodeDetector or jsQR alone; jsQR stays as backup.
+        const [zxing, jsQRModule] = await Promise.all([import("@zxing/library"), import("jsqr")]);
+        const reader = new zxing.QRCodeReader();
+        const jsQR = jsQRModule.default;
         let lastScanAt = 0;
+        let frameCount = 0;
 
         const loop = (now: number) => {
           if (cancelled || foundRef.current) return;
           rafRef.current = requestAnimationFrame(loop);
-          if (now - lastScanAt < 50) return;
+          if (now - lastScanAt < 60) return;
           lastScanAt = now;
           if (!video.videoWidth || !ctx) return;
-          // Center square crop (where the viewfinder is) at up to 900px:
-          // denser QR modules stay readable and jsQR has fewer pixels.
-          const side = Math.min(video.videoWidth, video.videoHeight);
-          const out = Math.min(900, side);
-          canvas.width = out;
-          canvas.height = out;
-          ctx.drawImage(
-            video,
-            (video.videoWidth - side) / 2,
-            (video.videoHeight - side) / 2,
-            side,
-            side,
-            0,
-            0,
-            out,
-            out,
-          );
+          frameCount += 1;
+          // Alternate full frame and center crop: the viewfinder crop can
+          // miss a code held off-center, the full frame can miss a small one.
+          if (frameCount % 2 === 0) {
+            const scale = Math.min(1, 1280 / video.videoWidth);
+            canvas.width = Math.round(video.videoWidth * scale);
+            canvas.height = Math.round(video.videoHeight * scale);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          } else {
+            const side = Math.min(video.videoWidth, video.videoHeight);
+            const out = Math.min(900, side);
+            canvas.width = out;
+            canvas.height = out;
+            ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, out, out);
+          }
+          try {
+            const source = new zxing.HTMLCanvasElementLuminanceSource(canvas);
+            const bitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(source));
+            const result = reader.decode(bitmap);
+            if (result?.getText()) {
+              handlePayload(result.getText());
+              return;
+            }
+          } catch {
+            // NotFoundException on frames without a code: keep scanning.
+          }
           const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
-          if (result?.data) {
-            handlePayload(result.data);
-            return;
-          }
-          if (detector) {
-            detector
-              .detect(canvas)
-              .then((results) => {
-                const value = results[0]?.rawValue;
-                if (value) handlePayload(value);
-              })
-              .catch(() => {});
-          }
+          const fallback = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
+          if (fallback?.data) handlePayload(fallback.data);
         };
         rafRef.current = requestAnimationFrame(loop);
       } catch (err) {
