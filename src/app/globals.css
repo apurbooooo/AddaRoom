@@ -210,3 +210,25 @@ html.addaroom-pseudo-fullscreen .room-shell { position: fixed; inset: 0; z-index
 .compact-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid var(--brand-primary); box-shadow: 0 2px 8px rgba(0,0,0,.45); }
 .compact-range:focus-visible { box-shadow: 0 0 0 2px rgb(var(--brand-primary-rgb) / .55); }
 .compact-range:disabled { cursor: not-allowed; }
+
+/* Popovers (Audio, reactions, quality) grow gently out of their button
+   instead of sliding in from the side. */
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.popover-in {
+  animation: popover-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: bottom center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .popover-in {
+    animation: none;
+  }
+}

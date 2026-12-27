@@ -157,7 +157,7 @@ function AnchoredPopover({
       ref={popoverRef}
       role={role}
       aria-label={ariaLabel}
-      className={className}
+      className={`${className ?? ""} ${position ? "popover-in" : ""}`}
       style={
         position
           ? {
