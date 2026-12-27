@@ -13,7 +13,7 @@ export type RateLimitEndpoint =
   | "room-mutate";
 
 const LIMITS: Record<RateLimitEndpoint, number> = {
-  "create-room": 5,
+  "create-room": 20,
   "join-room": 20,
   "media-queue-write": 60,
   // Queue polling runs every ~4s per participant (~225/15min); leave headroom.
