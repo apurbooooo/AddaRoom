@@ -37,6 +37,22 @@ export function MediaStage({
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
+  const [showControls, setShowControls] = useState(true);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Fullscreen chrome auto-hides; tapping the stage reveals it again.
+  useEffect(() => {
+    if (!isFullscreen) { setShowControls(true); return; }
+    setShowControls(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setShowControls(false), 4500);
+    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+  }, [isFullscreen]);
+  const revealControls = () => {
+    setShowControls(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    if (isFullscreen) hideTimer.current = setTimeout(() => setShowControls(false), 4500);
+  };
 
   useEffect(() => {
     const onChange = () => setIsNativeFullscreen(!!document.fullscreenElement);
@@ -103,6 +119,12 @@ export function MediaStage({
   return (
     <div
       ref={containerRef}
+      onPointerMove={revealControls}
+      onClick={(event) => {
+        if (!isFullscreen) return;
+        if (event.target === containerRef.current) setShowControls((visible) => !visible);
+        else revealControls();
+      }}
       className={`relative w-full h-full bg-black ${isPseudoFullscreen ? "screen-share-pseudo-fullscreen" : isNativeFullscreen ? "screen-share-fullscreen" : ""}`}
     >
       <MediaPlayer
@@ -119,7 +141,7 @@ export function MediaStage({
       <button
         type="button"
         onClick={toggleFullscreen}
-        className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(0.75rem+env(safe-area-inset-top,0px))] z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
+        className={`absolute z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-opacity ${isFullscreen ? `bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}` : "right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(0.75rem+env(safe-area-inset-top,0px))]"}`}
         aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
       >
         {isFullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}

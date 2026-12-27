@@ -244,11 +244,12 @@ export function ScreenShareStage({
             setShowControls(true);
             return;
         }
+        if (showChat) { setShowControls(true); return; }
         if (showControls) hideControlsTimer.current = setTimeout(() => setShowControls(false), 4500);
         return () => {
             if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
         };
-    }, [isFullscreen, showControls]);
+    }, [isFullscreen, showControls, showChat]);
 
     useEffect(() => () => {
         if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
@@ -314,7 +315,7 @@ export function ScreenShareStage({
             <ScreenChatOverlay messages={messages} currentParticipantId={currentParticipantId} config={overlayConfig} />
 
             {/* Top Floating Controls Bar */}
-            <div className={`absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] flex items-center justify-between z-40 pointer-events-none transition-opacity ${isFullscreen && !showControls ? "opacity-0" : "opacity-100"}`}>
+            <div className={`absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] flex items-center justify-between z-40 pointer-events-none transition-opacity ${isFullscreen && !showControls ? "opacity-0 [&_*]:pointer-events-none" : "opacity-100"}`}>
                 <div className="flex items-center gap-2 pointer-events-auto">
                     <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-white shadow-lg">
                         <Monitor className="w-4 h-4 text-brand" />
@@ -336,7 +337,7 @@ export function ScreenShareStage({
                     )}
                 </div>
 
-                <div className="flex items-center gap-1.5 pointer-events-auto">
+                <div className={`flex items-center gap-1.5 pointer-events-auto ${showChat ? "invisible" : ""}`}>
                     <button
                         onClick={() => { setShowChat((visible) => !visible); onOpenChat(); }}
                         className="relative p-2 rounded-xl bg-black/80 hover:bg-[#202020] border border-white/10 backdrop-blur-md text-white shadow-lg min-w-11 min-h-11"
@@ -396,15 +397,15 @@ export function ScreenShareStage({
             </div>
 
             {isFullscreen && (
-                <>
+                <div className={`absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] z-50 flex items-center gap-2 transition-opacity ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}`}>
                     <button
                         onClick={toggleFullscreen}
-                        className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
+                        className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
                         aria-label="Exit fullscreen"
                     >
                         <Minimize2 className="h-4 w-4" aria-hidden /> Exit
                     </button>
-                    <div className={`absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 transition-opacity ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}`}>
+                    <div className="flex flex-1 items-center justify-center gap-2">
                         {onToggleMic && (
                             <button
                                 onClick={onToggleMic}
@@ -443,7 +444,9 @@ export function ScreenShareStage({
                             </button>
                         )}
                     </div>
-                </>
+                    {/* Balances the Exit button so controls stay centered on wide screens */}
+                    <div className="hidden w-[4.75rem] shrink-0 min-[560px]:block" aria-hidden />
+                </div>
             )}
 
             {additionalSharerNames.length > 0 && (
@@ -477,10 +480,10 @@ export function ScreenShareStage({
             )}
 
             {showChat && (
-                <section className="absolute z-40 right-3 top-16 bottom-3 w-[min(22rem,calc(100%-1.5rem))] max-h-[min(34rem,calc(100%-5rem))] flex flex-col rounded-2xl border border-white/15 bg-black/80 backdrop-blur-xl shadow-2xl" aria-label="Screen share chat">
+                <section className={`absolute z-[60] right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] w-[min(22rem,calc(100%-1.5rem))] flex flex-col rounded-2xl border border-white/15 bg-black/80 backdrop-blur-xl shadow-2xl ${isFullscreen ? "bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]" : "bottom-3 max-h-[min(34rem,calc(100%-5rem))]"}`} aria-label="Screen share chat">
                     <header className="h-12 flex items-center justify-between px-3 border-b border-white/10 shrink-0">
                         <div className="text-sm font-semibold">Messages ({messages.length})</div>
-                        <button onClick={() => setShowChat(false)} className="min-w-11 min-h-11 grid place-items-center text-gray-300 hover:text-white" aria-label="Close chat"><X className="w-4 h-4" /></button>
+                        <button onClick={() => setShowChat(false)} className="min-w-11 min-h-11 grid place-items-center rounded-xl border border-white/15 bg-white/10 text-gray-100 hover:bg-white/20 hover:text-white" aria-label="Close chat" title="Close chat"><X className="w-5 h-5" /></button>
                     </header>
                     <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3" role="log" aria-live="polite">
                         {messages.slice(-300).map((message) => <div key={message.id} className="text-sm"><div className="text-xs text-brand font-semibold">{message.senderName} <span className="text-gray-300 font-normal">{new Date(message.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><p className="mt-0.5 text-gray-100 break-words [overflow-wrap:anywhere]">{message.text}</p></div>)}
