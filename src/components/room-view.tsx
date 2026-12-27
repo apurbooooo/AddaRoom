@@ -433,7 +433,9 @@ export function RoomView({
     isBrowserProcessingSupported,
     setNoiseEnabled,
     krispState,
+    isKrispRequested,
     isKrispSupported,
+    preloadKrisp,
     krispErrorMessage,
     toggleKrisp,
     reapplyKrispIfNeeded,
@@ -1180,12 +1182,14 @@ export function RoomView({
   // auto-gain control always stay on to avoid feedback loops.
   const getMicCaptureOptions = useCallback(
     (noiseEnabled: boolean, deviceId?: string): AudioCaptureOptions => ({
-      noiseSuppression: noiseEnabled,
+      // Krisp replaces browser NS (stacking both smears speech); echo
+      // cancellation + AGC always stay on.
+      noiseSuppression: noiseEnabled && !isKrispRequested,
       echoCancellation: true,
       autoGainControl: true,
       ...(deviceId ? { deviceId } : {}),
     }),
-    [],
+    [isKrispRequested],
   );
 
   const withPendingGuard = useCallback(
@@ -2623,7 +2627,9 @@ export function RoomView({
         isMicAllowed={isMicAllowed}
         isScreenShareAllowed={isScreenShareAllowed}
         krispState={krispState}
+        isKrispRequested={isKrispRequested}
         isKrispSupported={isKrispSupported}
+        onPreloadKrisp={preloadKrisp}
         krispErrorMessage={krispErrorMessage}
         selectedMicId={selectedMicId}
         onToggleMic={handleToggleMic}

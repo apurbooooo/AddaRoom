@@ -27,7 +27,6 @@ import {
   Check,
   Loader2,
   X,
-  AlertCircle,
   MoreHorizontal,
 } from "lucide-react";
 import { ScreenShareQualityMode } from "@/types";
@@ -52,7 +51,9 @@ interface RoomControlBarProps {
   isMicAllowed: boolean;
   isScreenShareAllowed: boolean;
   krispState?: KrispState;
+  isKrispRequested?: boolean;
   isKrispSupported?: boolean;
+  onPreloadKrisp?: () => void;
   krispErrorMessage?: string | null;
   micLevel?: number;
   microphoneDevices?: MediaDeviceInfo[];
@@ -183,7 +184,9 @@ export function RoomControlBar({
   isMicAllowed,
   isScreenShareAllowed,
   krispState = "off",
+  isKrispRequested = false,
   isKrispSupported = true,
+  onPreloadKrisp,
   krispErrorMessage = null,
   micLevel = 0,
   microphoneDevices = [],
@@ -222,6 +225,14 @@ export function RoomControlBar({
   const reactionsMobileRef = useRef<HTMLButtonElement | null>(null);
 
   const reactionsList = ["❤️", "😂", "👏", "😮", "👍", "🔥"];
+  // Optimistic Krisp intent: pending/loading already read as ON.
+  const krispOn = krispState === "on" || krispState === "pending" || krispState === "loading" || isKrispRequested;
+
+  // Opening audio settings = likely Krisp intent: warm the model now so
+  // flipping the toggle is instant (also on hover/focus of the buttons).
+  useEffect(() => {
+    if (showAudioSettings || showMobileMore) onPreloadKrisp?.();
+  }, [showAudioSettings, showMobileMore, onPreloadKrisp]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -428,7 +439,7 @@ export function RoomControlBar({
             <div className="p-3 rounded-xl bg-black border border-[#2a2a2a] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className={`w-4 h-4 ${krispState === "on" ? "text-brand" : krispState === "loading" ? "text-amber-400 animate-spin" : "text-gray-300"}`} />
+                  <Sparkles className={`w-4 h-4 ${krispOn ? "text-brand" : "text-gray-300"}`} />
                   <div>
                     <div className="flex items-center gap-1.5">
                       <p className="text-xs font-semibold text-white">Krisp AI Cancellation</p>
@@ -441,13 +452,13 @@ export function RoomControlBar({
                 </div>
                 <button
                   onClick={onToggleKrisp}
-                  disabled={krispState === "loading" || krispState === "unsupported"}
+                  disabled={krispState === "unsupported"}
+                  aria-pressed={krispOn}
+                  title={krispState === "loading" ? "Preparing Krisp AI — tap to cancel" : undefined}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors min-h-[36px] min-w-[54px] flex items-center justify-center gap-1.5 ${
                     krispState === "unsupported"
                       ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                      : krispState === "loading"
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-wait"
-                      : krispState === "on"
+                      : krispOn
                       ? "bg-brand text-black hover:bg-cyan-300"
                       : krispState === "failed"
                       ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
@@ -455,11 +466,9 @@ export function RoomControlBar({
                   }`}
                 >
                   {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {krispState === "loading"
-                    ? "Loading..."
-                    : krispState === "unsupported"
+                  {krispState === "unsupported"
                     ? "N/A"
-                    : krispState === "on"
+                    : krispOn
                     ? "ON"
                     : krispState === "failed"
                     ? "Retry"
@@ -472,13 +481,13 @@ export function RoomControlBar({
                 {krispState === "on" && (
                   <p className="text-emerald-400 font-medium flex items-center gap-1">
                     <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    Krisp AI active — background noise is eliminated.
+                    Krisp AI on — background noise removed.
                   </p>
                 )}
                 {krispState === "loading" && (
                   <p className="text-amber-300 font-medium flex items-center gap-1">
                     <Loader2 className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-                    Downloading and initializing Krisp neural model...
+                    Preparing Krisp AI…
                   </p>
                 )}
                 {krispState === "unsupported" && (
@@ -491,15 +500,15 @@ export function RoomControlBar({
                     {krispErrorMessage || "Model download failed. Basic WebRTC noise reduction is preserved."}
                   </p>
                 )}
-                {krispState === "off" && (
-                  <p className="text-gray-300 leading-tight">
-                    Model downloads only when enabled. Isolates voice and eliminates background chatter.
+                {krispState === "pending" && (
+                  <p className="text-emerald-400 font-medium flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    On — will apply when you unmute.
                   </p>
                 )}
-                {!isMicEnabled && krispState !== "unsupported" && (
-                  <p className="text-amber-400/80 text-[10px] mt-1 flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                    Microphone is muted. Turn on mic to apply.
+                {krispState === "off" && (
+                  <p className="text-gray-300 leading-tight">
+                    Stronger than browser suppression — removes chatter, fan and keyboard noise. Prepared in the background, so it turns on instantly.
                   </p>
                 )}
               </div>
@@ -554,6 +563,8 @@ export function RoomControlBar({
             <button
               ref={audioButtonRef}
               onClick={() => setShowAudioSettings((prev) => !prev)}
+              onMouseEnter={() => onPreloadKrisp?.()}
+              onFocus={() => onPreloadKrisp?.()}
               className="relative flex items-center gap-1.5 px-2.5 py-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex-shrink-0"
               title="Microphone and Audio Settings"
               aria-label="Microphone and Audio Settings"
@@ -561,7 +572,7 @@ export function RoomControlBar({
             >
               <Settings2 className="w-5 h-5 text-brand" />
               <span className="hidden lg:inline text-xs font-semibold">Audio</span>
-              {krispState === "on" && (
+              {krispOn && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-black" />
               )}
             </button>
@@ -570,29 +581,31 @@ export function RoomControlBar({
           {/* Noise Reduction Quick Toggle Button */}
           <button
             onClick={onToggleNoise}
+            onMouseEnter={() => onPreloadKrisp?.()}
+            onFocus={() => onPreloadKrisp?.()}
             className={`flex items-center gap-1.5 px-2.5 py-3 rounded-2xl transition-colors min-w-[48px] min-h-[48px] flex-shrink-0 ${
-              krispState === "on"
+              krispOn
                 ? "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
                 : isNoiseEnabled
                 ? "bg-brand/15 text-brand border border-brand/40 hover:bg-brand/25"
                 : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:text-gray-300 hover:bg-[#2a2a2a]"
             }`}
             title={
-              krispState === "on"
-                ? "Enhanced Krisp AI Noise Cancellation Active"
+              krispOn
+                ? "Krisp AI noise cancellation on"
                 : isNoiseEnabled
                 ? "Basic browser noise reduction On"
                 : "Noise reduction Off"
             }
             aria-label={
-              krispState === "on"
-                ? "Krisp AI Noise Cancellation Active"
+              krispOn
+                ? "Krisp AI noise cancellation on"
                 : isNoiseEnabled
                 ? "Noise Reduction On"
                 : "Noise Reduction Off"
             }
           >
-            {krispState === "on" ? (
+            {krispOn ? (
               <Sparkles className="w-5 h-5 text-brand" />
             ) : isNoiseEnabled ? (
               <Ear className="w-5 h-5" />
@@ -600,7 +613,7 @@ export function RoomControlBar({
               <EarOff className="w-5 h-5" />
             )}
             <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">
-              {krispState === "on" ? "Krisp ON" : isNoiseEnabled ? "NR On" : "NR Off"}
+              {krispOn ? "Krisp ON" : isNoiseEnabled ? "NR On" : "NR Off"}
             </span>
           </button>
 
@@ -829,7 +842,7 @@ export function RoomControlBar({
           aria-label="More room options"
         >
           <MoreHorizontal className="w-5 h-5" />
-          {(krispState === "on" || isHost) && (
+          {(krispOn || isHost) && (
             <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand ring-1 ring-black" />
           )}
         </button>
@@ -898,29 +911,35 @@ export function RoomControlBar({
                       </div>
                       <p className="text-[11px] text-gray-300 truncate">
                         {krispState === "on"
-                          ? "Eliminating background chatter"
+                          ? "Background noise removed"
+                          : krispState === "pending"
+                          ? "On — applies when you unmute"
                           : krispState === "loading"
-                          ? "Downloading neural model..."
+                          ? "Preparing Krisp AI…"
                           : krispState === "unsupported"
                           ? "Unsupported on this browser"
+                          : krispState === "failed"
+                          ? "Couldn't start — tap Retry"
                           : "Voice isolation & deep noise removal"}
                       </p>
                     </div>
                   </div>
                   <button
                     onClick={onToggleKrisp}
-                    disabled={krispState === "loading" || krispState === "unsupported"}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] flex items-center justify-center ${
+                    disabled={krispState === "unsupported"}
+                    aria-pressed={krispOn}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] min-w-[58px] flex items-center justify-center gap-1.5 ${
                       krispState === "unsupported"
                         ? "bg-zinc-800 text-zinc-300 cursor-not-allowed"
-                        : krispState === "loading"
-                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                        : krispState === "on"
+                        : krispOn
                         ? "bg-brand text-black font-extrabold"
+                        : krispState === "failed"
+                        ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
                         : "bg-[#1a1a1a] text-gray-300 border border-[#333]"
                     }`}
                   >
-                    {krispState === "loading" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : krispState === "on" ? "ON" : "OFF"}
+                    {krispState === "loading" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {krispOn ? "ON" : krispState === "failed" ? "Retry" : "OFF"}
                   </button>
                 </div>
 

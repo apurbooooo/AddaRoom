@@ -4,8 +4,44 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import type { LocalAudioTrack, Room } from "livekit-client";
 import { Track } from "livekit-client";
 import type { KrispNoiseFilterProcessor } from "@livekit/krisp-noise-filter";
+import {
+  krispProcessorOptions,
+  loadKrispPreference,
+  micNoiseSuppression,
+  saveKrispPreference,
+  shouldIdlePreloadKrisp,
+} from "@/lib/krisp";
 
-export type KrispState = "off" | "loading" | "on" | "unsupported" | "failed";
+/** "pending" = user turned it ON but mic is muted/absent; applies on unmute. */
+export type KrispState = "off" | "pending" | "loading" | "on" | "unsupported" | "failed";
+
+// Module-level cache: the Krisp bundle (model included, several MB) is
+// downloaded and the processor constructed at most once per page load,
+// across toggles, mic-track changes, and room rejoins.
+let krispModulePromise: Promise<typeof import("@livekit/krisp-noise-filter")> | null = null;
+let cachedProcessor: KrispNoiseFilterProcessor | null = null;
+
+function loadKrispModule() {
+  if (!krispModulePromise) {
+    krispModulePromise = import("@livekit/krisp-noise-filter").catch((err) => {
+      krispModulePromise = null; // allow retry after a failed download
+      throw err;
+    });
+  }
+  return krispModulePromise;
+}
+
+async function loadKrispProcessor(): Promise<KrispNoiseFilterProcessor> {
+  if (cachedProcessor) return cachedProcessor;
+  const { KrispNoiseFilter, isKrispNoiseFilterSupported } = await loadKrispModule();
+  if (typeof isKrispNoiseFilterSupported === "function" && !isKrispNoiseFilterSupported()) {
+    throw new Error("KRISP_UNSUPPORTED");
+  }
+  cachedProcessor = KrispNoiseFilter(
+    krispProcessorOptions(typeof navigator !== "undefined" ? navigator.hardwareConcurrency : undefined),
+  );
+  return cachedProcessor;
+}
 
 const STORAGE_KEY_NR = "addaroom_noise_filter";
 
@@ -89,7 +125,11 @@ export interface UseNoiseFilterResult {
 
   // 2. Enhanced Krisp Noise Cancellation
   krispState: KrispState;
+  /** Optimistic user intent: true from the moment they flip it on. */
+  isKrispRequested: boolean;
   isKrispSupported: boolean;
+  /** Warm the Krisp module/processor in the background (idempotent). */
+  preloadKrisp: () => void;
   krispErrorMessage: string | null;
   toggleKrisp: (overrideTrack?: LocalAudioTrack | null) => Promise<boolean>;
   setKrispEnabled: (enabled: boolean, overrideTrack?: LocalAudioTrack | null) => Promise<boolean>;
@@ -119,13 +159,58 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
   // 2. Krisp Noise Cancellation State
   const [isKrispSupported] = useState(() => isKrispDynamicallySupported());
+  const [isKrispRequested, setIsKrispRequested] = useState<boolean>(() => loadKrispPreference());
   const [krispState, setKrispState] = useState<KrispState>(() =>
-    isKrispDynamicallySupported() ? "off" : "unsupported"
+    !isKrispDynamicallySupported() ? "unsupported" : loadKrispPreference() ? "pending" : "off"
   );
   const [krispErrorMessage, setKrispErrorMessage] = useState<string | null>(null);
 
   const processorRef = useRef<KrispNoiseFilterProcessor | null>(null);
-  const krispRequestedRef = useRef<boolean>(false);
+  const krispRequestedRef = useRef<boolean>(loadKrispPreference());
+  // Bumped on every enable/disable so a slow load can be cancelled by
+  // toggling off while "loading" instead of the button being dead.
+  const krispGenerationRef = useRef(0);
+  const isNoiseEnabledRef = useRef(isNoiseEnabled);
+  useEffect(() => { isNoiseEnabledRef.current = isNoiseEnabled; }, [isNoiseEnabled]);
+
+  const setKrispRequested = useCallback((requested: boolean) => {
+    krispRequestedRef.current = requested;
+    setIsKrispRequested(requested);
+    saveKrispPreference(requested);
+  }, []);
+
+  const preloadKrisp = useCallback(() => {
+    if (!isKrispDynamicallySupported()) return;
+    // Fire-and-forget warm-up; failures surface only on real enable.
+    loadKrispProcessor()
+      .then((processor) => { processorRef.current = processor; })
+      .catch(() => {});
+  }, []);
+
+  // Background preload once in a room, at idle time, so the first enable
+  // is near-instant. Skipped on Save-Data/slow connections unless the user
+  // previously had Krisp on; opening the Audio panel also preloads.
+  useEffect(() => {
+    if (!room || !isKrispSupported) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (!shouldIdlePreloadKrisp({
+      supported: isKrispSupported,
+      saveData: connection?.saveData,
+      effectiveType: connection?.effectiveType,
+      preferenceOn: krispRequestedRef.current,
+    })) return;
+    let idleId: number | undefined;
+    let timer: number | undefined;
+    if (typeof window.requestIdleCallback === "function") {
+      idleId = window.requestIdleCallback(() => preloadKrisp(), { timeout: 4000 });
+    } else {
+      timer = window.setTimeout(preloadKrisp, 2500);
+    }
+    return () => {
+      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [room, isKrispSupported, preloadKrisp]);
 
   const setNoiseEnabled = useCallback((enabled: boolean) => {
     setIsNoiseEnabled(enabled);
@@ -155,10 +240,22 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
     return null;
   }, []);
 
+  // Best-effort: while Krisp runs, browser noiseSuppression comes off the
+  // mic track (double suppression smears speech); echo cancellation and
+  // AGC are untouched. Restored to the user's browser-NS preference after.
+  const applyMicNoiseSuppression = useCallback(async (track: LocalAudioTrack | null, krispOn: boolean) => {
+    try {
+      await track?.mediaStreamTrack?.applyConstraints({
+        noiseSuppression: micNoiseSuppression(isNoiseEnabledRef.current, krispOn),
+      } as MediaTrackConstraints);
+    } catch { /* constraint unsupported — Krisp alone still works */ }
+  }, []);
+
   const setKrispEnabled = useCallback(
     async (enabled: boolean, overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
+      const generation = ++krispGenerationRef.current;
       if (!enabled) {
-        krispRequestedRef.current = false;
+        setKrispRequested(false);
         if (processorRef.current) {
           try {
             await processorRef.current.setEnabled(false);
@@ -166,12 +263,15 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
             console.warn("[useNoiseFilter] Failed to disable Krisp processor:", err);
           }
         }
-        setKrispState("off");
+        await applyMicNoiseSuppression(overrideTrack ?? getLocalMicrophoneTrack(), false);
+        setKrispState(isKrispDynamicallySupported() ? "off" : "unsupported");
         setKrispErrorMessage(null);
         return false;
       }
 
-      krispRequestedRef.current = true;
+      // Optimistic: intent + persisted preference flip immediately.
+      setKrispRequested(true);
+      setKrispErrorMessage(null);
 
       if (!isKrispDynamicallySupported()) {
         setKrispState("unsupported");
@@ -183,76 +283,66 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
       const targetTrack = overrideTrack ?? getLocalMicrophoneTrack();
       if (!targetTrack) {
-        // Preference stays requested (krispRequestedRef) so Krisp reapplies
-        // automatically when the mic is unmuted again; state honestly shows
-        // "off" until the processor is actually attached.
-        setKrispState("off");
-        setKrispErrorMessage("Krisp will turn on when you unmute your microphone.");
+        // Mic muted/absent: show ON-pending (not OFF) and warm the model
+        // now so unmuting applies Krisp with no download wait.
+        setKrispState("pending");
+        preloadKrisp();
         return false;
       }
 
       setKrispState("loading");
-      setKrispErrorMessage(null);
 
       try {
-        // Requirement 2 & 13: Dynamically import KrispNoiseFilter only when user activates it
-        const { KrispNoiseFilter, isKrispNoiseFilterSupported } = await import(
-          "@livekit/krisp-noise-filter"
-        );
+        const processor = await loadKrispProcessor();
+        processorRef.current = processor;
+        if (generation !== krispGenerationRef.current) return false; // cancelled while loading
 
-        if (typeof isKrispNoiseFilterSupported === "function" && !isKrispNoiseFilterSupported()) {
-          setKrispState("unsupported");
-          setKrispErrorMessage("Krisp is not supported on this browser according to LiveKit SDK.");
+        if (targetTrack.getProcessor() !== processor) {
+          await targetTrack.setProcessor(processor);
+        }
+        await processor.setEnabled(true);
+        if (generation !== krispGenerationRef.current) {
+          await processor.setEnabled(false).catch(() => {});
           return false;
         }
 
-        let processor = processorRef.current;
-        if (!processor) {
-          processor = KrispNoiseFilter();
-          processorRef.current = processor;
-        }
-
-        // Attach processor using setProcessor() if not already attached
-        const currentProcessor = targetTrack.getProcessor();
-        if (currentProcessor !== processor) {
-          await targetTrack.setProcessor(processor);
-        }
-
-        // Enable processor via official API
-        await processor.setEnabled(true);
-
         if (processor.isEnabled()) {
+          await applyMicNoiseSuppression(targetTrack, true);
           setKrispState("on");
           setKrispErrorMessage(null);
           return true;
-        } else {
-          throw new Error("Krisp processor attached but isEnabled() returned false.");
         }
+        throw new Error("Krisp processor attached but isEnabled() returned false.");
       } catch (err: any) {
+        if (generation !== krispGenerationRef.current) return false;
         console.warn("[useNoiseFilter] Krisp activation failed:", err);
-        // Requirement 10: Preserve microphone functionality if Krisp initialization fails. Automatically retain the basic WebRTC fallback.
+        // Mic keeps working with basic browser NR; preference stays on so
+        // the toggle reads Retry and a later unmute/retry can succeed.
         try {
           if (targetTrack.getProcessor()) {
             await targetTrack.stopProcessor();
           }
         } catch {}
-        processorRef.current = null;
-        setKrispState("failed");
-        setKrispErrorMessage(
-          err?.message ||
-            "Failed to load Krisp noise cancellation model. Microphone remains active with standard WebRTC noise suppression."
-        );
+        if (err?.message === "KRISP_UNSUPPORTED") {
+          setKrispState("unsupported");
+          setKrispErrorMessage("Krisp is not supported on this browser according to LiveKit SDK.");
+        } else {
+          setKrispState("failed");
+          setKrispErrorMessage(
+            "Krisp couldn't start — your mic still works with browser noise reduction. Tap Retry to try again."
+          );
+        }
         return false;
       }
     },
-    [getLocalMicrophoneTrack]
+    [getLocalMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression]
   );
 
   const toggleKrisp = useCallback(
     async (overrideTrack?: LocalAudioTrack | null): Promise<boolean> => {
-      // Toggling while Krisp is on, loading, or requested-but-waiting-for-mic
-      // turns the preference off; otherwise it turns it on.
-      if (krispState === "on" || krispState === "loading" || (krispRequestedRef.current && krispState === "off")) {
+      // On / pending / loading -> off (loading is cancellable, not a dead
+      // button). Off / failed -> on (failed = retry).
+      if (krispState === "on" || krispState === "pending" || krispState === "loading") {
         return await setKrispEnabled(false, overrideTrack);
       }
       return await setKrispEnabled(true, overrideTrack);
@@ -265,9 +355,8 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       if (!krispRequestedRef.current) return;
       const targetTrack = track ?? getLocalMicrophoneTrack();
       if (!targetTrack) {
-        // Keep the preference; it reapplies on the next mic publish.
-        setKrispState("off");
-        setKrispErrorMessage("Krisp is waiting for an active microphone.");
+        setKrispState("pending");
+        preloadKrisp();
         return;
       }
 
@@ -279,19 +368,22 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         if (!processorRef.current.isEnabled()) {
           throw new Error("Krisp processor did not enable after reconnect.");
         }
+        await applyMicNoiseSuppression(targetTrack, true);
         setKrispState("on");
         return;
       }
 
       await setKrispEnabled(true, targetTrack);
     },
-    [getLocalMicrophoneTrack, setKrispEnabled]
+    [getLocalMicrophoneTrack, setKrispEnabled, preloadKrisp, applyMicNoiseSuppression]
   );
 
   const cleanupKrisp = useCallback(async (): Promise<void> => {
-    krispRequestedRef.current = false;
+    // Session cleanup only: the saved preference survives for the next join.
+    krispGenerationRef.current++;
     const proc = processorRef.current;
     processorRef.current = null;
+    if (cachedProcessor === proc) cachedProcessor = null;
 
     if (proc) {
       try {
@@ -310,20 +402,13 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       } catch {}
     }
 
-    setKrispState("off");
+    setKrispState(krispRequestedRef.current ? "pending" : "off");
     setKrispErrorMessage(null);
   }, [getLocalMicrophoneTrack]);
 
-  // Clean up processor when unmounting
-  useEffect(() => {
-    return () => {
-      const proc = processorRef.current;
-      if (proc) {
-        proc.destroy().catch(() => {});
-        processorRef.current = null;
-      }
-    };
-  }, []);
+  // No destroy on unmount: the cached processor/module make rejoining a
+  // room (or remounting this hook) instant. cleanupKrisp() on leave/end
+  // is the explicit teardown.
 
   return {
     isNoiseEnabled,
@@ -334,7 +419,9 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       ? "Noise suppression on (echo cancellation and auto-gain always on)"
       : "Noise suppression off (echo cancellation and auto-gain stay on)",
     krispState,
+    isKrispRequested,
     isKrispSupported,
+    preloadKrisp,
     krispErrorMessage,
     toggleKrisp,
     setKrispEnabled,
