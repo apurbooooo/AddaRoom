@@ -99,7 +99,10 @@ export function ParticipantTile({ participant, isLocal, isHandRaised = false, rt
           attachedAudioTrackRef.current.detach(audioRef.current);
         }
         attachedAudioTrackRef.current = track;
-        track.attach(audioRef.current);
+        // Single playback element per remote track: re-attaching the
+        // same track (subscribe + mount + unmute races) can double
+        // playback, heard as echo/noise bursts.
+        if (!track.attachedElements?.includes(audioRef.current)) track.attach(audioRef.current);
         audioRef.current.play().catch((error: unknown) => {
           console.warn("[ParticipantTile] Remote audio playback was blocked", error);
         });

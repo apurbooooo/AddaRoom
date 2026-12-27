@@ -131,7 +131,10 @@ export function micNoiseSuppression(browserNoiseEnabled: boolean, krispRequested
 
 export interface MicCaptureProcessing {
   noiseSuppression: boolean;
-  echoCancellation: boolean;
+  // Exact, not ideal: a plain `true` is only a preference and some
+  // browsers/devices silently capture without AEC, which is heard as
+  // the other side's speakers echoing back through this mic.
+  echoCancellation: { exact: true };
   autoGainControl: boolean;
   voiceIsolation: boolean;
 }
@@ -156,7 +159,7 @@ export function micCaptureProcessing(
   const cancellationOn = browserNoiseEnabled || krispRequested;
   return {
     noiseSuppression: micNoiseSuppression(browserNoiseEnabled, krispRequested),
-    echoCancellation: true,
+    echoCancellation: { exact: true },
     autoGainControl: !cancellationOn,
     voiceIsolation: cancellationOn,
   };

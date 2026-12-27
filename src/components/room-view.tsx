@@ -1295,7 +1295,16 @@ export function RoomView({
           getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
         );
       } catch (err: any) {
-        if (deviceId && (err?.name === "OverconstrainedError" || err?.name === "NotFoundError")) {
+        if (err?.name === "OverconstrainedError") {
+          // Exact AEC unsupported on this device: retry with AEC as a
+          // strong preference rather than leaving the user mic-less.
+          await targetRoom.localParticipant.setMicrophoneEnabled(true, {
+            ...getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
+            echoCancellation: true,
+          });
+          return;
+        }
+        if (deviceId && err?.name === "NotFoundError") {
           await targetRoom.localParticipant.setMicrophoneEnabled(
             true,
             getMicCaptureOptions(isNoiseEnabled),
@@ -1319,7 +1328,16 @@ export function RoomView({
           deviceId ? { deviceId } : { facingMode },
         );
       } catch (err: any) {
-        if (deviceId && (err?.name === "OverconstrainedError" || err?.name === "NotFoundError")) {
+        if (err?.name === "OverconstrainedError") {
+          // Exact AEC unsupported on this device: retry with AEC as a
+          // strong preference rather than leaving the user mic-less.
+          await targetRoom.localParticipant.setMicrophoneEnabled(true, {
+            ...getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
+            echoCancellation: true,
+          });
+          return;
+        }
+        if (deviceId && err?.name === "NotFoundError") {
           await targetRoom.localParticipant.setCameraEnabled(true, { facingMode });
           setSelectedCameraId("");
           writeDevicePrefs({ cameraId: "" });

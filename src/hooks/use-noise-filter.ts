@@ -347,7 +347,9 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
       const settings = media.getSettings?.() as MediaTrackSettings & { voiceIsolation?: boolean };
       const mismatch =
         (settings?.noiseSuppression !== undefined && settings.noiseSuppression !== wanted.noiseSuppression) ||
-        (settings?.autoGainControl !== undefined && settings.autoGainControl !== wanted.autoGainControl);
+        (settings?.autoGainControl !== undefined && settings.autoGainControl !== wanted.autoGainControl) ||
+        // AEC off in settings = echo back through this mic; force exact.
+        settings?.echoCancellation === false;
       if (mismatch) {
         await media.applyConstraints({
           noiseSuppression: { exact: wanted.noiseSuppression },

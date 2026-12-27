@@ -98,19 +98,19 @@ describe("micNoiseSuppression (no double processing)", () => {
 describe("micCaptureProcessing (no noise pumping)", () => {
   it("Krisp on: browser NS off, AGC off, EC + voice isolation on", () => {
     expect(micCaptureProcessing(true, true)).toEqual({
-      noiseSuppression: false, echoCancellation: true,
+      noiseSuppression: false, echoCancellation: { exact: true },
       autoGainControl: false, voiceIsolation: true,
     });
   });
   it("browser NS only: NS on, AGC still off", () => {
     expect(micCaptureProcessing(true, false)).toEqual({
-      noiseSuppression: true, echoCancellation: true,
+      noiseSuppression: true, echoCancellation: { exact: true },
       autoGainControl: false, voiceIsolation: true,
     });
   });
   it("all cancellation off: AGC back on for level", () => {
     expect(micCaptureProcessing(false, false)).toEqual({
-      noiseSuppression: false, echoCancellation: true,
+      noiseSuppression: false, echoCancellation: { exact: true },
       autoGainControl: true, voiceIsolation: false,
     });
   });
