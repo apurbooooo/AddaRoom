@@ -52,9 +52,11 @@ const contentSecurityPolicy = [
   "media-src 'self' blob: data: https:",
   "font-src 'self' data:",
   // API calls are same-origin; LiveKit signaling is wss/https to the
-  // configured host; Krisp workers/model use blob:/data:; Vercel vitals
+  // configured host; Krisp fetches its model/encoder assets from
+  // integrations.livekit.io (without this, enabling Krisp fails with
+  // NetworkError) and runs workers from blob:; Vercel vitals
   // endpoint is allowed for Speed Insights if enabled.
-  `connect-src 'self' blob: data: ${liveKitConnectSources()} https://vitals.vercel-insights.com`,
+  `connect-src 'self' blob: data: ${liveKitConnectSources()} https://integrations.livekit.io https://vitals.vercel-insights.com`,
   // Watch-party embeds: YouTube (privacy-enhanced host), Spotify, SoundCloud.
   "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://w.soundcloud.com",
   // Krisp noise filter runs in a worker created from a blob: URL.
