@@ -76,7 +76,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
           audio: false,
         });
         if (cancelled) {
@@ -115,10 +115,10 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         const loop = (now: number) => {
           if (cancelled || foundRef.current) return;
           rafRef.current = requestAnimationFrame(loop);
-          if (now - lastScanAt < 120) return; // ~8 scans/sec is plenty
+          if (now - lastScanAt < 80) return;
           lastScanAt = now;
           if (!video.videoWidth || !ctx) return;
-          const scale = Math.min(1, 640 / video.videoWidth);
+          const scale = Math.min(1, 1024 / video.videoWidth);
           canvas.width = Math.round(video.videoWidth * scale);
           canvas.height = Math.round(video.videoHeight * scale);
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -132,7 +132,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
               .catch(() => {});
           } else if (jsQR) {
             const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+            const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
             if (result?.data) handlePayload(result.data);
           }
         };
