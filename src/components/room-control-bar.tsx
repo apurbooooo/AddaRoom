@@ -290,6 +290,7 @@ export function RoomControlBar({
   const handleToggleVibration = () => {
     const next = !vibrationOn;
     soundManager.setVibrationEnabled(next);
+    if (next) soundManager.vibrate(20); // confirm it works, where supported
     setVibrationOn(next);
   };
 
@@ -329,6 +330,7 @@ export function RoomControlBar({
               type="button"
               aria-label={`Send reaction ${emoji}`}
               onClick={() => {
+                soundManager.vibrate(10);
                 onSendReaction(emoji);
                 setShowReactions(false);
               }}

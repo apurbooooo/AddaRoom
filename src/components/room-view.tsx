@@ -1044,7 +1044,7 @@ export function RoomView({
             if (oldest === undefined) break;
             notifiedParticipantEvents.current.delete(oldest);
           }
-          if (!(participant ? isMovieParticipant(participant) : false)) soundManager.playJoin();
+          if (!(participant ? isMovieParticipant(participant) : false)) { soundManager.playJoin(); soundManager.vibrate(25); }
           setRoomNotifications((previous) =>
             capRoomNotifications([
               ...previous,
@@ -1075,7 +1075,7 @@ export function RoomView({
             if (oldest === undefined) break;
             notifiedParticipantEvents.current.delete(oldest);
           }
-          if (!(participant ? isMovieParticipant(participant) : false)) soundManager.playLeave();
+          if (!(participant ? isMovieParticipant(participant) : false)) { soundManager.playLeave(); soundManager.vibrate(15); }
           setRoomNotifications((previous) =>
             capRoomNotifications([
               ...previous,
@@ -1471,6 +1471,7 @@ export function RoomView({
         desiredMicRef.current = next;
         setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
         soundManager.unlock();
+        soundManager.vibrate(15);
         if (next) soundManager.playMicOn();
         else soundManager.playMicOff();
         if (next) {
@@ -1481,6 +1482,7 @@ export function RoomView({
         }
       } catch (err: any) {
         console.warn("Failed to toggle mic:", err);
+        soundManager.vibrate([30, 40, 30]);
         setMicError(micErrorMessage(err, "Could not access microphone. Please check your device."));
         setIsMicEnabled(room.localParticipant.isMicrophoneEnabled);
       }
@@ -1853,6 +1855,7 @@ export function RoomView({
 
   const handleToggleHandRaise = () => {
     const next = !isHandRaised;
+    soundManager.vibrate(next ? 20 : 10);
     setIsHandRaised(next);
     void toggleHandRaise(isHandRaised);
   };
@@ -1903,6 +1906,7 @@ export function RoomView({
 
   const hostActionFailed = useCallback(
     (message: string) => {
+      soundManager.vibrate([30, 40, 30]);
       setHostActionError(message);
       pushToast("error", message, "host-action");
     },
@@ -1923,6 +1927,7 @@ export function RoomView({
 
   const hostActionSucceeded = useCallback(
     (message: string) => {
+      soundManager.vibrate(20);
       setHostActionError(null);
       pushToast("success", message, "host-action");
     },
@@ -2135,6 +2140,7 @@ export function RoomView({
   };
 
   const confirmLeaveRoom = () => {
+    soundManager.vibrate(20);
     setIsLeaveConfirmOpen(false);
     intentionalDisconnectRef.current = true;
     cleanupKrisp().catch(() => {});

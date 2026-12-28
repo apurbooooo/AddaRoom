@@ -5,6 +5,9 @@ import { Check, Copy, CornerDownRight, MessageSquare, Reply, Send, Share2, Smile
 import React, { useEffect, useRef, useState } from "react";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { loadChatDraft, saveChatDraft } from "@/lib/chat-draft";
+import { createPortal } from "react-dom";
+import { placeMenu, type MenuAnchor } from "@/lib/menu-placement";
+import { soundManager } from "@/lib/sound-effects";
 
 export const MAX_CHAT_MESSAGE_CHARS = 2000;
 const MAX_RENDERED_MESSAGES = 300;
@@ -99,7 +102,11 @@ export function ChatPanel({
     // Desktop-only copy affordances (hover button + custom context menu).
     const [isFinePointer, setIsFinePointer] = useState(false);
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-    const [actionMenu, setActionMenu] = useState<{ x: number; y: number; message: ChatMessagePacket; full: boolean } | null>(null);
+    const [actionMenu, setActionMenu] = useState<{ anchor: MenuAnchor; message: ChatMessagePacket; full: boolean } | null>(null);
+    const openActionMenu = (el: HTMLElement, message: ChatMessagePacket, full: boolean) => {
+        const rect = el.getBoundingClientRect();
+        setActionMenu({ anchor: { top: rect.top, bottom: rect.bottom, centerX: rect.left + rect.width / 2 }, message, full });
+    };
     const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const longPressFired = useRef(false);
     // Roving tabindex for Reply buttons: one tab stop for the whole
@@ -140,11 +147,16 @@ export function ChatPanel({
             setActionMenu(null);
         };
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+        const closeOnMove = () => setActionMenu(null);
         document.addEventListener("pointerdown", close);
         document.addEventListener("keydown", onKey);
+        window.addEventListener("resize", closeOnMove);
+        document.addEventListener("scroll", closeOnMove, true);
         return () => {
             document.removeEventListener("pointerdown", close);
             document.removeEventListener("keydown", onKey);
+            window.removeEventListener("resize", closeOnMove);
+            document.removeEventListener("scroll", closeOnMove, true);
         };
     }, [actionMenu]);
     const copyMessage = async (message: ChatMessagePacket) => {
@@ -161,6 +173,7 @@ export function ChatPanel({
             try { document.execCommand("copy"); } catch { /* clipboard unavailable */ }
             textarea.remove();
         }
+        soundManager.vibrate(10);
         setCopiedMessageId(message.id);
         setTimeout(() => setCopiedMessageId((id) => (id === message.id ? null : id)), 1500);
     };
@@ -246,6 +259,7 @@ export function ChatPanel({
             : undefined;
 
         onSendMessage(text.slice(0, MAX_CHAT_MESSAGE_CHARS), replyData);
+        soundManager.vibrate(10);
         setInputText("");
         setReplyingTo(null);
         stopTyping();
@@ -354,16 +368,17 @@ export function ChatPanel({
                                             onClick={(event) => {
                                                 if (longPressFired.current) { longPressFired.current = false; return; }
                                                 if ((event.target as HTMLElement).closest("a,button")) return;
-                                                setActionMenu({ x: event.clientX, y: event.clientY, message: msg, full: false });
+                                                openActionMenu(event.currentTarget, msg, false);
                                             }}
-                                            onContextMenu={(event) => { event.preventDefault(); setActionMenu({ x: event.clientX, y: event.clientY, message: msg, full: true }); }}
+                                            onContextMenu={(event) => { event.preventDefault(); openActionMenu(event.currentTarget, msg, true); }}
                                             onPointerDown={(event) => {
                                                 if (isFinePointer) return;
                                                 longPressFired.current = false;
-                                                const { clientX, clientY } = event;
+                                                const el = event.currentTarget;
                                                 longPressTimer.current = setTimeout(() => {
                                                     longPressFired.current = true;
-                                                    setActionMenu({ x: clientX, y: clientY, message: msg, full: true });
+                                                    soundManager.vibrate(15);
+                                                    openActionMenu(el, msg, true);
                                                 }, 450);
                                             }}
                                             onPointerUp={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
@@ -379,7 +394,7 @@ export function ChatPanel({
                                         </div>
                                         {isFinePointer && (
                                             <div className={`absolute -top-4 ${isMe ? "right-1" : "left-1"} z-10 flex items-center gap-0.5 rounded-full border border-white/15 bg-[#161616] px-1 py-0.5 shadow-xl opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity`}>
-                                                <button type="button" aria-label="React to message" title="React" onClick={(e) => setActionMenu({ x: e.clientX, y: e.clientY, message: msg, full: false })} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Smile className="w-3.5 h-3.5" /></button>
+                                                <button type="button" aria-label="React to message" title="React" onClick={(e) => openActionMenu(e.currentTarget, msg, false)} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Smile className="w-3.5 h-3.5" /></button>
                                                 <button type="button" data-reply-button tabIndex={msg.id === replyTabStopId ? 0 : -1} onFocus={() => setReplyFocusId(msg.id)} onKeyDown={onReplyKeyDown} aria-label={`Reply to ${msg.senderName}`} title="Reply" onClick={() => { setReplyingTo(msg); textareaRef.current?.focus(); }} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Reply className="w-3.5 h-3.5" /></button>
                                                 <button type="button" aria-label="Copy message" title="Copy" onClick={() => copyMessage(msg)} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white">{copiedMessageId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
                                                 <button type="button" aria-label="Share message" title="Share" onClick={() => shareMessage(msg)} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Share2 className="w-3.5 h-3.5" /></button>
@@ -393,7 +408,7 @@ export function ChatPanel({
                                             return (
                                                 <div className={`mt-1 flex flex-wrap gap-1 ${isMe ? "justify-end" : "justify-start"}`} aria-label="Message reactions">
                                                     {[...counts.entries()].map(([emoji, count]) => (
-                                                        <button key={emoji} type="button" onClick={() => onReactToMessage?.(msg.id, emoji)} aria-label={`${emoji} reaction, ${count}`} className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] ${reactions.get(currentParticipantId) === emoji ? "border-brand/60 bg-brand/15 text-white" : "border-white/10 bg-white/[0.05] text-slate-300"}`}>
+                                                        <button key={emoji} type="button" onClick={() => { soundManager.vibrate(10); onReactToMessage?.(msg.id, emoji); }} aria-label={`${emoji} reaction, ${count}`} className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] ${reactions.get(currentParticipantId) === emoji ? "border-brand/60 bg-brand/15 text-white" : "border-white/10 bg-white/[0.05] text-slate-300"}`}>
                                                             <span>{emoji}</span>{count > 1 && <span>{count}</span>}
                                                         </button>
                                                     ))}
@@ -451,16 +466,14 @@ export function ChatPanel({
                 </div>
             )}
 
-            {actionMenu && (
+            {/* Portal to body: the mobile chat sheet has overflow-hidden, which clipped this fixed menu (reactions cut off at the sheet header). */}
+            {actionMenu && typeof document !== "undefined" && createPortal(
                 <div
                     role="menu"
                     data-message-action-menu
                     aria-label="Message actions"
                     className="fixed z-[90] w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/15 bg-[#161616]/95 p-2 shadow-2xl backdrop-blur"
-                    style={{
-                        left: Math.max(12, Math.min(actionMenu.x - 120, window.innerWidth - 252)),
-                        top: Math.max(12, Math.min(actionMenu.y - (actionMenu.full ? 190 : 64), window.innerHeight - (actionMenu.full ? 210 : 76) - 12)),
-                    }}
+                    style={placeMenu(actionMenu.anchor, 240, actionMenu.full ? 200 : 56, window.innerWidth, window.innerHeight)}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
                     <div className="flex items-center justify-between px-1" role="group" aria-label="React to message">
@@ -469,7 +482,7 @@ export function ChatPanel({
                                 key={emoji}
                                 type="button"
                                 aria-label={`React ${emoji}`}
-                                onClick={() => { onReactToMessage?.(actionMenu.message.id, emoji); setActionMenu(null); }}
+                                onClick={() => { soundManager.vibrate(10); onReactToMessage?.(actionMenu.message.id, emoji); setActionMenu(null); }}
                                 className={`grid h-10 w-10 place-items-center rounded-full text-lg transition-transform hover:scale-125 hover:bg-white/10 ${messageReactions?.get(actionMenu.message.id)?.get(currentParticipantId) === emoji ? "bg-brand/20 ring-1 ring-brand/60" : ""}`}
                             >
                                 {emoji}
@@ -489,7 +502,8 @@ export function ChatPanel({
                             </button>
                         </div>
                     )}
-                </div>
+                </div>,
+                document.body,
             )}
 
             {/* Message Composer */}

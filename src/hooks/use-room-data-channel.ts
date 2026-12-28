@@ -261,6 +261,7 @@ export function useRoomDataChannel(
       soundManager.vibrate(35);
     } else {
       soundManager.playReaction();
+      soundManager.vibrate(15);
     }
   }, []);
 
