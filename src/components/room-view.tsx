@@ -44,6 +44,7 @@ import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, loadShareQ
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
+import { inboundAudioCounters } from "@/lib/network-stats";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
 import {
   createRoomConnectionAttempt,
@@ -454,6 +455,10 @@ export function RoomView({
   const notifiedRemoteMicEvents = useRef<Set<string>>(new Set());
   const [screenAudioAvailable, setScreenAudioAvailable] = useState<boolean | null>(null);
   const [shareAudioPoor, setShareAudioPoor] = useState(false);
+  // Screenshot-able capture diagnostic ("stereo 48kHz · EC off …").
+  const [shareAudioDiag, setShareAudioDiag] = useState<string | null>(null);
+  // Viewer-side inbound share-audio bitrate/loss (Network stats panel).
+  const [viewerShareAudio, setViewerShareAudio] = useState<string | null>(null);
   const [fullscreenFallbackNotice, setFullscreenFallbackNotice] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
@@ -505,6 +510,41 @@ export function RoomView({
     const timer = window.setTimeout(() => setScreenAudioAvailable(null), 8000);
     return () => window.clearTimeout(timer);
   }, [screenAudioAvailable]);
+
+  // Viewer-side share-audio stats while the Network panel is open:
+  // inbound bitrate + packet loss from the share track's receiver, so
+  // a "trash sound" screenshot shows whether packets arrive clean.
+  useEffect(() => {
+    if (!isNetworkPanelOpen) { setViewerShareAudio(null); return; }
+    let previous: { bytes: number; at: number } | null = null;
+    let cancelled = false;
+    const sample = async () => {
+      const sharer = remoteParticipants.find(
+        (participant) => participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track,
+      );
+      const track = sharer?.getTrackPublication(Track.Source.ScreenShareAudio)?.track as
+        | { receiver?: RTCRtpReceiver }
+        | undefined;
+      if (!track?.receiver?.getStats) { if (!cancelled) setViewerShareAudio(null); return; }
+      try {
+        const counters = inboundAudioCounters(await track.receiver.getStats());
+        if (cancelled || !counters) return;
+        const now = Date.now();
+        const kbps = previous && now > previous.at
+          ? Math.round(((counters.bytesReceived - previous.bytes) * 8) / (now - previous.at))
+          : null;
+        previous = { bytes: counters.bytesReceived, at: now };
+        const total = counters.packetsReceived + counters.packetsLost;
+        const loss = total > 0 ? Math.round((counters.packetsLost / total) * 1000) / 10 : 0;
+        setViewerShareAudio(
+          `Share audio in: ${kbps === null ? "…" : `${kbps} kbps`} · loss ${loss}%`,
+        );
+      } catch { /* stats unavailable during reconnect */ }
+    };
+    void sample();
+    const timer = window.setInterval(() => void sample(), 2000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [isNetworkPanelOpen, remoteParticipants]);
 
   // Active speakers tracking
   const [speakingParticipantIds, setSpeakingParticipantIds] = useState<string[]>([]);
@@ -1776,7 +1816,7 @@ export function RoomView({
           // setScreenShareEnabled drops windowAudio, so VLC/window
           // shares never got the system-audio offer. Stop still uses
           // setScreenShareEnabled(false) below.
-          await startScreenShareDirect(room.localParticipant, qualityMode);
+          const shareStart = await startScreenShareDirect(room.localParticipant, qualityMode);
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
           const audioPublication = room.localParticipant.getTrackPublication(
             Track.Source.ScreenShareAudio,
@@ -1789,8 +1829,18 @@ export function RoomView({
             // applyConstraints after capture cannot undo voice processing.
             console.info("[AddaRoom] share audio settings", audioPublication.track.mediaStreamTrack.getSettings());
             void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
-            setShareAudioPoor(shareAudioQuality(audioPublication.track.mediaStreamTrack.getSettings()) === "poor");
-            pushToast("success", describeShareAudio(audioPublication.track.mediaStreamTrack.getSettings()), "screen-share-audio");
+            const captureSettings = {
+              ...audioPublication.track.mediaStreamTrack.getSettings(),
+              displaySurface: shareStart.displaySurface ?? undefined,
+            };
+            const diag = describeShareAudio(captureSettings);
+            setShareAudioDiag(diag);
+            setShareAudioPoor(shareAudioQuality(captureSettings) === "poor");
+            pushToast(
+              shareAudioQuality(captureSettings) === "poor" ? "error" : "success",
+              diag,
+              "screen-share-audio",
+            );
           }
           if (!audioPublication?.track) {
             pushToast(
@@ -1813,6 +1863,7 @@ export function RoomView({
           setIsScreenSharing(false);
           setScreenAudioAvailable(null);
           setShareAudioPoor(false);
+          setShareAudioDiag(null);
         }
       } catch (err: any) {
         console.warn("Failed to toggle screen share:", err);
@@ -2617,6 +2668,12 @@ export function RoomView({
               </tbody>
             </table>
           </div>
+          {shareAudioDiag && isScreenSharing && (
+            <p className="mt-1 text-[11px] text-gray-300">{shareAudioDiag}</p>
+          )}
+          {viewerShareAudio && (
+            <p className="mt-1 text-[11px] text-gray-300">{viewerShareAudio}</p>
+          )}
           <p className="mt-1 text-[10px] text-gray-600">
             Measured to the LiveKit server; “—” means not available yet.
           </p>
@@ -2750,13 +2807,13 @@ export function RoomView({
 
           {screenAudioAvailable === true && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-brand/30 bg-black/90 px-3 py-2 text-xs text-brand shadow-xl" role="status">
-              Screen audio is being shared. Capture depends on the source and browser; tab audio usually requires “Share tab audio”.
+              {shareAudioDiag ?? "Screen audio is being shared. Capture depends on the source and browser; tab audio usually requires “Share tab audio”."}
             </div>
           )}
 
           {shareAudioPoor && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/40 bg-black/95 px-3 py-2 text-xs text-amber-100 shadow-xl" role="alert">
-              <p>⚠️ Share sound is mono/low-quality (voice processing still on, or this browser cannot capture clean stereo). For crystal-clear movie sound: Chrome/Edge tab share with “Share tab audio”, or the 🎬 Movie stream.</p>
+              <p>⚠️ {shareAudioDiag ?? "Share sound is mono/low-quality"} — voice processing still on, or this browser cannot capture clean stereo. For crystal-clear movie sound: Chrome/Edge/Brave Entire screen + “Also share system audio”, or the 🎬 Movie stream.</p>
               <div className="mt-1.5 flex gap-2">
                 {isHost && <button onClick={() => setIsMovieStreamOpen(true)} className="rounded-lg bg-brand px-2.5 py-1 font-semibold text-black">Open 🎬 Movie stream</button>}
                 <button onClick={() => setShareAudioPoor(false)} className="rounded-lg bg-white/10 px-2.5 py-1">Dismiss</button>

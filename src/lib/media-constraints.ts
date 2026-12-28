@@ -22,14 +22,14 @@ export interface ShareQualityOption {
 
 /** Picker order: default first, Movie kept prominent, then descending. */
 // Upload labels are the honest total: main encoding + every simulcast
-// layer + 256kbps stereo audio (see shareQualityUploadMbps + tests).
+// layer + 192kbps stereo audio (RED on for loss resilience) (see shareQualityUploadMbps + tests).
 // Dynacast usually pauses unwatched layers, so real use is often lower.
 export const SHARE_QUALITY_OPTIONS: ShareQualityOption[] = [
-  { mode: "high60", name: "High", spec: "1080p · 60fps", upload: "up to ~14 Mbps upload", useCase: "Smooth motion, games, scrolling", badge: "Default" },
-  { mode: "movie", name: "🎬 Movie", spec: "1080p · 30fps · stereo", upload: "up to ~9.9 Mbps upload", useCase: "Films from VLC or a movie tab" },
-  { mode: "high", name: "High", spec: "1080p · 30fps", upload: "up to ~9.4 Mbps upload", useCase: "Sharp text, code, presentations" },
-  { mode: "balanced", name: "Balanced", spec: "720p · 30fps", upload: "up to ~3.4 Mbps upload", useCase: "Everyday sharing on normal Wi-Fi" },
-  { mode: "saver", name: "Data Saver", spec: "480p · 20fps", upload: "up to ~1.1 Mbps upload", useCase: "Slow or metered connections" },
+  { mode: "high60", name: "High", spec: "1080p · 60fps", upload: "up to ~14.0 Mbps upload", useCase: "Smooth motion, games, scrolling", badge: "Default" },
+  { mode: "movie", name: "🎬 Movie", spec: "1080p · 30fps · stereo", upload: "up to ~9.8 Mbps upload", useCase: "Films from VLC or a movie tab" },
+  { mode: "high", name: "High", spec: "1080p · 30fps", upload: "up to ~9.3 Mbps upload", useCase: "Sharp text, code, presentations" },
+  { mode: "balanced", name: "Balanced", spec: "720p · 30fps", upload: "up to ~3.3 Mbps upload", useCase: "Everyday sharing on normal Wi-Fi" },
+  { mode: "saver", name: "Data Saver", spec: "480p · 20fps", upload: "up to ~1.0 Mbps upload", useCase: "Slow or metered connections" },
   // Auto is NOT "browser decides": capture is capped at 1080p30 and the
   // SDK's default screen encoding (1080p15, 2.5 Mbps + a simulcast
   // layer + stereo audio) applies. Label it as what it is.
@@ -90,15 +90,21 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
   // explicit constraints; audio:true keeps APM on, and applyConstraints
   // after capture is too late. restrictOwnAudio keeps the sharer's own
   // voice out of system-audio capture (echo prevention).
+  // Bare `false` is only a preference in Chromium: APM can stay on and
+  // the capture silently becomes mono voice-processed audio (the
+  // "trash" share sound). {exact:false} forces APM off or fails with
+  // OverconstrainedError, which startScreenShareDirect retries once
+  // with bare-false constraints. channelCount/sampleRate stay ideal so
+  // a 44.1kHz/mono source does not fail capture outright.
   const audio = {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: false,
-    channelCount: 2,
-    sampleRate: 48000,
+    echoCancellation: { exact: false },
+    noiseSuppression: { exact: false },
+    autoGainControl: { exact: false },
+    channelCount: { ideal: 2 },
+    sampleRate: { ideal: 48000 },
     restrictOwnAudio: true,
     suppressLocalAudioPlayback: false,
-    voiceIsolation: false,
+    voiceIsolation: { exact: false },
   } as ScreenShareCaptureOptions["audio"];
   const systemAudio = "include" as const;
   // windowAudio:'system' asks Chromium to offer system audio for window
@@ -191,7 +197,7 @@ audio,
  * buffering. Auto keeps LiveKit defaults. The same options object is
  * applied by the SDK to both the video and screen-audio tracks; each
  * field only affects its own kind. Movie/High60 get stereo audio that
- * DTX/RED voice tricks must not mangle.
+ * DTX must not mangle; RED on so packet loss does not chop music.
  */
 export function getScreenSharePublishOptions(
   mode: ScreenShareQualityMode,
@@ -206,10 +212,10 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 3_000_000, 60),
         ],
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
     case "movie":
       return {
@@ -220,10 +226,10 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 2_500_000, 30),
         ],
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
     case "high":
       return {
@@ -234,10 +240,10 @@ export function getScreenSharePublishOptions(
           new VideoPreset(1280, 720, 2_500_000, 30),
         ],
         degradationPreference: "maintain-resolution",
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
     case "balanced":
       return {
@@ -245,29 +251,29 @@ export function getScreenSharePublishOptions(
         simulcast: true,
         screenShareSimulcastLayers: [new VideoPreset(640, 360, 600_000, 30)],
         degradationPreference: "maintain-resolution",
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
     case "saver":
       return {
         screenShareEncoding: { maxBitrate: 800_000, maxFramerate: 20, priority: "medium" },
         simulcast: false,
         degradationPreference: "maintain-framerate",
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
     case "auto":
     default:
-      // Even Auto keeps clean stereo audio publishing.
+      // Even Auto keeps clean stereo audio publishing (RED on).
       return {
-        audioPreset: { maxBitrate: 256_000, priority: "high" },
+        audioPreset: { maxBitrate: 192_000, priority: "high" },
         forceStereo: true,
         dtx: false,
-        red: false,
+        red: true,
       };
   }
 }
@@ -279,24 +285,51 @@ export function isFirefoxBrowser(
   return /firefox|fxios/i.test(ua);
 }
 
-/** Human label for the captured share-audio track, for sharer feedback. */
-export function describeShareAudio(settings: { channelCount?: number; sampleRate?: number } | null | undefined): string {
+export interface ShareAudioSettings {
+  channelCount?: number;
+  sampleRate?: number;
+  echoCancellation?: boolean;
+  noiseSuppression?: boolean;
+  autoGainControl?: boolean;
+  voiceIsolation?: boolean;
+  displaySurface?: string;
+}
+
+/**
+ * Screenshot-able diagnostic of the ACTUAL capture (getSettings), so a
+ * "trash sound" report shows exactly what the browser gave us:
+ * e.g. "Share sound: stereo 48kHz · EC off · NS off · AGC off · monitor ✓"
+ * APM left on (any of EC/NS/AGC true) is flagged with ⚠️ instead.
+ */
+export function describeShareAudio(settings: ShareAudioSettings | null | undefined): string {
   if (!settings) return "Share sound: on";
   const channels = settings.channelCount === 2 ? "stereo" : settings.channelCount === 1 ? "mono" : "audio";
   const rate = settings.sampleRate ? ` ${Math.round(settings.sampleRate / 1000)}kHz` : "";
-  return `Share sound: ${channels}${rate} ✓`;
+  const flag = (label: string, value: boolean | undefined) =>
+    value === undefined ? null : `${label} ${value ? "ON" : "off"}`;
+  const apm = [
+    flag("EC", settings.echoCancellation),
+    flag("NS", settings.noiseSuppression),
+    flag("AGC", settings.autoGainControl),
+  ].filter(Boolean);
+  const surface = settings.displaySurface ? ` · ${settings.displaySurface}` : "";
+  const apmOn = settings.echoCancellation || settings.noiseSuppression || settings.autoGainControl;
+  const tail = apm.length ? ` · ${apm.join(" · ")}` : "";
+  return `Share sound: ${channels}${rate}${tail}${surface} ${apmOn ? "⚠️" : "✓"}`;
 }
 
-/** Discord-grade share audio needs a stereo 48kHz capture; mono or
- *  low-rate captures (typical Firefox) can never sound clear. */
-export function shareAudioQuality(settings: { channelCount?: number; sampleRate?: number } | null | undefined): "good" | "poor" | "unknown" {
+/** Discord-grade share audio needs a stereo 48kHz capture with voice
+ *  processing OFF; mono, low-rate, or APM-on captures (typical Firefox /
+ *  Chromium ignoring bare-false) can never sound clear. */
+export function shareAudioQuality(settings: ShareAudioSettings | null | undefined): "good" | "poor" | "unknown" {
   if (!settings || (settings.channelCount == null && settings.sampleRate == null)) return "unknown";
+  if (settings.echoCancellation || settings.noiseSuppression || settings.autoGainControl) return "poor";
   if (settings.channelCount === 1) return "poor";
   if (settings.sampleRate != null && settings.sampleRate < 44100) return "poor";
   return settings.channelCount === 2 ? "good" : "unknown";
 }
 
-/** Belt-and-braces: pin the share-audio sender to 256kbps high priority
+/** Belt-and-braces: pin the share-audio sender to 192kbps high priority
  *  even if SDK publish options were overridden by defaults. */
 export async function boostShareAudioSender(sender: RTCRtpSender | undefined | null): Promise<boolean> {
   if (!sender?.getParameters || !sender.setParameters) return false;
@@ -304,13 +337,13 @@ export async function boostShareAudioSender(sender: RTCRtpSender | undefined | n
     const params = sender.getParameters();
     if (!params.encodings?.length) params.encodings = [{}];
     for (const enc of params.encodings) {
-      enc.maxBitrate = 256_000;
+      enc.maxBitrate = 192_000;
       enc.priority = "high";
       (enc as { networkPriority?: string }).networkPriority = "high";
     }
     // NOTE: no degradationPreference here — that is a video-sender
     // field; setting it on an audio sender can make setParameters
-    // reject and silently lose the whole 256kbps pin.
+    // reject and silently lose the whole 192kbps pin.
     await sender.setParameters(params);
     return true;
   } catch { return false; }
@@ -395,14 +428,48 @@ interface ScreenSharePublisher {
  * On any publish failure every captured track is stopped and anything
  * already published is unpublished — never a half-live share.
  */
+/**
+ * Bare-false fallback used only when {exact:false} APM constraints are
+ * rejected (OverconstrainedError): same share, voice processing merely
+ * requested off. The picker may reappear for this one retry.
+ */
+export function getDisplayMediaFallbackConstraints(
+  mode: ScreenShareQualityMode,
+): DisplayMediaConstraintsLike {
+  const constraints = getDisplayMediaConstraints(mode);
+  return {
+    ...constraints,
+    audio: {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+      sampleRate: { ideal: 48000 },
+      restrictOwnAudio: true,
+      suppressLocalAudioPlayback: false,
+      voiceIsolation: false,
+    },
+  };
+}
+
 export async function startScreenShareDirect(
   participant: ScreenSharePublisher,
   mode: ScreenShareQualityMode,
   getDisplayMedia: (constraints: DisplayMediaConstraintsLike) => Promise<MediaStream> =
     (constraints) =>
       navigator.mediaDevices.getDisplayMedia(constraints as DisplayMediaStreamOptions),
-): Promise<{ hasAudio: boolean }> {
-  const stream = await getDisplayMedia(getDisplayMediaConstraints(mode));
+): Promise<{ hasAudio: boolean; audioSettings: ShareAudioSettings | null; displaySurface: string | null }> {
+  let stream: MediaStream;
+  try {
+    stream = await getDisplayMedia(getDisplayMediaConstraints(mode));
+  } catch (err) {
+    // {exact:false} APM-off is not satisfiable on this browser/source:
+    // retry ONCE with bare-false constraints rather than failing the
+    // share. Any other error (user cancelled the picker, denied) is
+    // final — never re-open the picker for those.
+    if ((err as { name?: string } | null)?.name !== "OverconstrainedError") throw err;
+    stream = await getDisplayMedia(getDisplayMediaFallbackConstraints(mode));
+  }
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     stream.getTracks().forEach((track) => track.stop());
@@ -435,5 +502,10 @@ export async function startScreenShareDirect(
     localAudio?.stop();
     throw err;
   }
-  return { hasAudio: Boolean(localAudio) };
+  const audioSettings = audioTrack
+    ? (audioTrack.getSettings() as ShareAudioSettings)
+    : null;
+  const displaySurface =
+    (videoTrack.getSettings() as { displaySurface?: string }).displaySurface ?? null;
+  return { hasAudio: Boolean(localAudio), audioSettings, displaySurface };
 }

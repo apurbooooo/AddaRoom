@@ -13,6 +13,9 @@ import {
   getDisplayMediaConstraints,
   shareQualityUploadMbps,
   shareQualityOption,
+  describeShareAudio,
+  getDisplayMediaFallbackConstraints,
+  startScreenShareDirect,
 } from "@/lib/media-constraints";
 
 describe("screen share capture presets", () => {
@@ -33,17 +36,17 @@ describe("screen share capture presets", () => {
   });
 
   it("Auto is an honest 1080p30 capture cap, not 'browser decides'", () => {
-    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, channelCount: 2 });
+    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: { exact: false }, channelCount: { ideal: 2 } });
     expect(getScreenShareOptions("auto").resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
     expect(shareQualityOption("auto").spec).not.toMatch(/browser decides/i);
   });
 
   it("upload labels match encoding + simulcast layers + audio", () => {
-    expect(shareQualityUploadMbps("high60")).toBeCloseTo(14.056);
-    expect(shareQualityUploadMbps("movie")).toBeCloseTo(9.856);
-    expect(shareQualityUploadMbps("high")).toBeCloseTo(9.356);
-    expect(shareQualityUploadMbps("balanced")).toBeCloseTo(3.356);
-    expect(shareQualityUploadMbps("saver")).toBeCloseTo(1.056);
+    expect(shareQualityUploadMbps("high60")).toBeCloseTo(13.992);
+    expect(shareQualityUploadMbps("movie")).toBeCloseTo(9.792);
+    expect(shareQualityUploadMbps("high")).toBeCloseTo(9.292);
+    expect(shareQualityUploadMbps("balanced")).toBeCloseTo(3.292);
+    expect(shareQualityUploadMbps("saver")).toBeCloseTo(0.992);
     expect(shareQualityUploadMbps("auto")).toBeNull();
     for (const option of SHARE_QUALITY_OPTIONS) {
       const mbps = shareQualityUploadMbps(option.mode);
@@ -62,8 +65,9 @@ describe("screen share capture presets", () => {
       width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: 30,
     });
     expect(constraints.audio).toMatchObject({
-      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-      channelCount: 2, sampleRate: 48000, restrictOwnAudio: true,
+      echoCancellation: { exact: false }, noiseSuppression: { exact: false },
+      autoGainControl: { exact: false }, voiceIsolation: { exact: false },
+      channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 }, restrictOwnAudio: true,
     });
     expect(getDisplayMediaConstraints("high60", true).video).toEqual({
       width: { max: 1920 }, height: { max: 1080 }, frameRate: 60,
@@ -78,7 +82,7 @@ describe("screen share capture presets", () => {
     };
     await expect(boostShareAudioSender(sender as never)).resolves.toBe(true);
     expect(applied).not.toHaveProperty("degradationPreference");
-    expect((applied as unknown as { encodings: Array<{ maxBitrate: number }> }).encodings[0].maxBitrate).toBe(256_000);
+    expect((applied as unknown as { encodings: Array<{ maxBitrate: number }> }).encodings[0].maxBitrate).toBe(192_000);
   });
 
   it("Movie mode captures 1080p30 motion content with clean stereo audio", () => {
@@ -88,14 +92,14 @@ describe("screen share capture presets", () => {
     expect(options.systemAudio).toBe("include");
     // APM off at capture time = Discord-grade stereo (research-based).
     expect(options.audio).toEqual({
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: 2,
-      sampleRate: 48000,
+      echoCancellation: { exact: false },
+      noiseSuppression: { exact: false },
+      autoGainControl: { exact: false },
+      channelCount: { ideal: 2 },
+      sampleRate: { ideal: 48000 },
       restrictOwnAudio: true,
       suppressLocalAudioPlayback: false,
-      voiceIsolation: false,
+      voiceIsolation: { exact: false },
     });
   });
 
@@ -111,18 +115,18 @@ describe("screen share capture presets", () => {
       [640, 360],
       [1280, 720],
     ]);
-    expect(publish?.audioPreset?.maxBitrate).toBe(256_000);
+    expect(publish?.audioPreset?.maxBitrate).toBe(192_000);
     expect(publish?.forceStereo).toBe(true);
     expect(publish?.dtx).toBe(false);
-    expect(publish?.red).toBe(false);
+    expect(publish?.red).toBe(true);
   });
 
-  it("Auto still publishes clean stereo audio (DTX/RED off)", () => {
+  it("Auto still publishes clean stereo audio (DTX off, RED on)", () => {
     const publish = getScreenSharePublishOptions("auto");
-    expect(publish?.audioPreset?.maxBitrate).toBe(256_000);
+    expect(publish?.audioPreset?.maxBitrate).toBe(192_000);
     expect(publish?.forceStereo).toBe(true);
     expect(publish?.dtx).toBe(false);
-    expect(publish?.red).toBe(false);
+    expect(publish?.red).toBe(true);
   });
 
   it("defaults to 1080p60, listed first, Movie kept in the picker", () => {
@@ -176,5 +180,76 @@ describe("shareAudioQuality", () => {
     expect(shareAudioQuality({ channelCount: 2, sampleRate: 16000 })).toBe("poor");
     expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000 })).toBe("good");
     expect(shareAudioQuality(null)).toBe("unknown");
+    expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000, echoCancellation: true })).toBe("poor");
+    expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000, noiseSuppression: true })).toBe("poor");
+  });
+
+  it("diagnostic shows actual capture settings for screenshots", () => {
+    expect(describeShareAudio({
+      channelCount: 2, sampleRate: 48000, echoCancellation: false,
+      noiseSuppression: false, autoGainControl: false, displaySurface: "monitor",
+    })).toBe("Share sound: stereo 48kHz · EC off · NS off · AGC off · monitor ✓");
+    expect(describeShareAudio({
+      channelCount: 1, sampleRate: 48000, echoCancellation: true,
+      noiseSuppression: false, autoGainControl: true, displaySurface: "browser",
+    })).toContain("⚠️");
+  });
+
+  it("fallback constraints are bare-false, system audio kept", () => {
+    const fallback = getDisplayMediaFallbackConstraints("movie");
+    expect(fallback.audio).toMatchObject({
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      restrictOwnAudio: true,
+    });
+    expect(fallback.systemAudio).toBe("include");
+    expect(fallback.windowAudio).toBe("system");
+  });
+
+  it("retries once with bare-false only on OverconstrainedError", async () => {
+    const calls: unknown[] = [];
+    const fakeTrack = (kind: string) => ({
+      kind, contentHint: "", stop: () => {}, readyState: "live",
+      addEventListener: () => {}, removeEventListener: () => {},
+      getConstraints: () => ({}), applyConstraints: async () => {},
+      getSettings: () => kind === "audio"
+        ? { channelCount: 2, sampleRate: 48000, echoCancellation: false }
+        : { displaySurface: "monitor" },
+    });
+    const stream = {
+      getVideoTracks: () => [fakeTrack("video")],
+      getAudioTracks: () => [fakeTrack("audio")],
+      getTracks: () => [],
+    };
+    const participant = { publishTrack: async () => {}, unpublishTrack: async () => {} };
+    // LocalAudioTrack construction touches the MediaStream global.
+    (globalThis as Record<string, unknown>).MediaStream ??= class {
+      constructor(private tracks: unknown[] = []) {}
+      getTracks() { return this.tracks; }
+      getAudioTracks() { return this.tracks; }
+      getVideoTracks() { return this.tracks; }
+    };
+    const result = await startScreenShareDirect(participant as never, "movie", async (c) => {
+      calls.push(c);
+      if (calls.length === 1) {
+        const err = new Error("exact APM off unsatisfiable");
+        err.name = "OverconstrainedError";
+        throw err;
+      }
+      return stream as never;
+    });
+    expect(calls).toHaveLength(2);
+    expect((calls[1] as { audio: Record<string, unknown> }).audio.echoCancellation).toBe(false);
+    expect(result.hasAudio).toBe(true);
+    expect(result.displaySurface).toBe("monitor");
+
+    // Picker cancel must NOT retry (no second picker).
+    let cancelCalls = 0;
+    await expect(startScreenShareDirect(participant as never, "movie", async () => {
+      cancelCalls += 1;
+      const err = new Error("cancelled");
+      err.name = "NotAllowedError";
+      throw err;
+    })).rejects.toThrow("cancelled");
+    expect(cancelCalls).toBe(1);
   });
 });

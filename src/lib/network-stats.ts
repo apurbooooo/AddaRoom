@@ -275,3 +275,27 @@ export function computeBitrateKbps(
   if (!sawCounter) return null;
   return Math.round(((deltaBytes * 8) / elapsedMs) * 1000 / 1000);
 }
+
+export interface InboundAudioCounters {
+  bytesReceived: number;
+  packetsReceived: number;
+  packetsLost: number;
+}
+
+/** Cumulative inbound-audio counters from a receiver stats report
+ *  (viewer-side share-audio bitrate/loss diagnostics). */
+export function inboundAudioCounters(
+  report: RTCStatsReport | null | undefined,
+): InboundAudioCounters | null {
+  if (!report) return null;
+  let found = false;
+  const counters: InboundAudioCounters = { bytesReceived: 0, packetsReceived: 0, packetsLost: 0 };
+  report.forEach((stat: any) => {
+    if (stat.type !== "inbound-rtp" || stat.kind !== "audio") return;
+    found = true;
+    if (typeof stat.bytesReceived === "number") counters.bytesReceived += stat.bytesReceived;
+    if (typeof stat.packetsReceived === "number") counters.packetsReceived += stat.packetsReceived;
+    if (typeof stat.packetsLost === "number" && stat.packetsLost > 0) counters.packetsLost += stat.packetsLost;
+  });
+  return found ? counters : null;
+}
