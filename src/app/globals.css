@@ -672,3 +672,33 @@ html.light [class*="border-brand"] { border-color: rgba(2,132,199,.5) !important
 html.light [class*="bg-brand/"] { background-color: rgba(6,182,212,.18) !important; }
 html.light .room-shell button[class~="bg-brand"] { background-image: none; background-color: #06b6d4; color: #082f3a !important; box-shadow: none; }
 html.light ::-webkit-scrollbar-thumb { background: rgba(8,145,178,.38); }
+
+/* ===== Room: classy minimal (prototype match) =====
+   Quiet solid surfaces, plain type, thin borders, no decoration.
+   Scoped to .room-shell only; home untouched. Colors unchanged. */
+.room-shell { --room-bg:#070a12; --room-panel:#0b101d; --room-panel-2:#101827; --room-line:rgba(148,163,184,.16); --room-text:#eef3f9; --room-dim:#93a4ba; background:var(--room-bg) !important; color:var(--room-text); font-size:14px; letter-spacing:-.01em; }
+html.light .room-shell { --room-bg:#eef4fb; --room-panel:#f8fbfd; --room-panel-2:#eef5fc; --room-line:rgba(8,145,178,.22); --room-text:#12232f; --room-dim:#56707f; }
+.room-shell .room-header { min-height:60px !important; padding-left:max(16px,var(--safe-left)); padding-right:max(16px,var(--safe-right)); background:var(--room-panel) !important; border-bottom:1px solid var(--room-line) !important; box-shadow:none !important; }
+.room-shell .room-header button { background:transparent !important; border:1px solid transparent !important; border-radius:10px !important; box-shadow:none !important; color:var(--room-dim) !important; }
+.room-shell .room-header button:hover { background:var(--room-panel-2) !important; color:var(--room-text) !important; transform:none !important; }
+.room-shell .room-header [class*="rounded-full"] { background:transparent !important; border:none !important; border-radius:0 !important; padding:0 !important; color:var(--room-dim) !important; font-weight:500 !important; }
+.room-shell .room-rail { background:var(--room-panel) !important; border-right:1px solid var(--room-line) !important; }
+.room-shell .room-rail section { border-color:var(--room-line) !important; }
+.room-shell .room-canvas { background:var(--room-bg) !important; }
+.room-shell .participant-grid-canvas { background:var(--room-bg) !important; padding:20px !important; }
+@media (max-width:640px){ .room-shell .participant-grid-canvas{padding:12px !important;} }
+.room-shell .participant-grid-canvas .grid { gap:16px !important; }
+.room-shell .participant-grid-canvas .grid > div { background:transparent !important; border:none !important; box-shadow:none !important; padding:0 !important; border-radius:12px !important; }
+.room-shell .participant-camera-placeholder { background:var(--room-panel-2) !important; }
+html.light .room-shell .participant-camera-placeholder { background:#e3eff9 !important; }
+.room-shell footer.room-control-dock { background:var(--room-panel) !important; border-top:1px solid var(--room-line) !important; box-shadow:none !important; padding-top:10px; padding-bottom:calc(10px + var(--safe-bottom)); }
+.room-shell footer button { box-shadow:none !important; border-radius:10px !important; }
+.room-shell footer button[class*="bg-[#1a1a1a]"],.room-shell footer button[class*="bg-[#111111]"],.room-shell footer button[class*="bg-violet"],.room-shell footer button[class*="bg-brand/"] { background:var(--room-panel-2) !important; border:1px solid var(--room-line) !important; color:var(--room-text) !important; }
+.room-shell footer button:hover { transform:none !important; filter:none !important; }
+.room-shell footer button svg { color:inherit !important; }
+.room-shell .chat-panel { background:var(--room-panel) !important; border-color:var(--room-line) !important; box-shadow:none !important; }
+.room-shell .chat-panel header { background:transparent !important; border-bottom:1px solid var(--room-line) !important; }
+.room-shell [role="dialog"] { border-radius:12px !important; box-shadow:0 12px 40px rgba(0,0,0,.35) !important; }
+.room-shell [class*="shadow-"] { box-shadow:none !important; }
+.room-shell [class*="backdrop-blur"] { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+.room-shell h3 { text-transform:none !important; letter-spacing:0 !important; }

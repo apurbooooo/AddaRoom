@@ -43,7 +43,7 @@ export function MediaQueuePanel({
   return (
     <div className="flex flex-col h-full">
       <div className="p-3 border-b border-[#1a1a1a] flex items-center justify-between">
-        <span className="text-xs font-bold uppercase tracking-wider text-gray-400">
+        <span className="text-[13px] font-semibold">
           Media Queue ({queue.length})
         </span>
         <button

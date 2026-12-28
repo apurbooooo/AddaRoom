@@ -31,13 +31,13 @@ export function RoomSidebarLeft({
       className={`w-64 flex-col flex-shrink-0 bg-[#111111] border-r border-[#1a1a1a] overflow-y-auto scrollable-panel ${className}`}
     >
       {/* Hidden below lg: the mobile drawer supplies its own header, so only one shows. */}
-      <div className="p-4 border-b border-[#1a1a1a] max-lg:hidden">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-          Participants ({participants.length})
+      <div className="px-5 pt-5 pb-3 max-lg:hidden">
+        <h3 className="text-[13px] font-semibold">
+          People · {participants.length}
         </h3>
       </div>
 
-      <div className="p-2 space-y-1">
+      <div className="px-3 pb-4">
         {participants.length === 0 ? (
           <p className="text-xs text-gray-300 italic p-3 text-center">Just you here…</p>
         ) : (
@@ -50,8 +50,8 @@ export function RoomSidebarLeft({
             return (
               <div
                 key={p.id}
-                className={`flex items-center gap-2.5 p-2 rounded-xl transition-colors ${
-                  speaking ? "bg-brand/5" : "hover:bg-black/40"
+                className={`flex items-center gap-3 px-2 py-2.5 rounded-[10px] border-b border-white/[0.05] last:border-b-0 ${
+                  speaking ? "bg-white/[0.04]" : ""
                 }`}
               >
                 {/* Avatar with speaking ring */}

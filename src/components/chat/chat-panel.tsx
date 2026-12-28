@@ -387,7 +387,7 @@ export function ChatPanel({
                                             className={`relative px-3 py-2 rounded-xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm select-none [-webkit-touch-callout:none] ${
                                                 isMe
                                                     ? "bg-brand text-black rounded-tr-none"
-                                                    : "bg-[#1a1a1a] border border-[#303030] text-gray-100 rounded-tl-none"
+                                                    : "bg-transparent text-gray-100 rounded-tl-none px-0"
                                             }`}
                                         >
                                             <span>{renderMessageText(msg.text)}</span>
