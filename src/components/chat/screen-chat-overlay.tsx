@@ -65,7 +65,7 @@ export function ScreenChatOverlay({
       aria-hidden="true"
     >
       <div
-        className={`flex w-full max-w-[min(20rem,78vw)] flex-col gap-2 ${
+        className={`flex w-full max-w-[min(27rem,88vw)] flex-col gap-3 ${
           onRight ? "items-end" : "items-start"
         }`}
       >
@@ -77,7 +77,7 @@ export function ScreenChatOverlay({
           return (
             <div
               key={msg.id}
-              className={`flex max-w-full items-start gap-2 transition-opacity duration-300 ${
+              className={`flex max-w-full items-start gap-2.5 transition-opacity duration-300 ${
                 onRight
                   ? "flex-row-reverse animate-in slide-in-from-right-5 fade-in duration-300"
                   : "animate-in slide-in-from-left-2 fade-in duration-300"
@@ -86,11 +86,11 @@ export function ScreenChatOverlay({
             >
               <AvatarPortrait
                 avatarId={msg.avatar || msg.senderId}
-                size={28}
+                size={42}
                 className="shrink-0 border border-white/20 shadow-md"
               />
               <div
-                className={`flex min-w-0 flex-col px-3 py-1.5 rounded-2xl backdrop-blur-md shadow-lg border text-xs ${
+                className={`flex min-w-0 flex-col px-4 py-2.5 rounded-2xl backdrop-blur-md shadow-lg border ${
                   onRight ? "rounded-tr-md" : "rounded-tl-md"
                 } ${
                   isMe
@@ -98,10 +98,10 @@ export function ScreenChatOverlay({
                     : "bg-black/85 border-white/15 text-gray-100"
                 }`}
               >
-                <span className="font-bold text-[10px] tracking-wide text-brand">
+                <span className="font-bold text-[13px] tracking-wide text-brand">
                   {msg.senderName}
                 </span>
-                <span className="text-xs break-words [overflow-wrap:anywhere] leading-relaxed select-none line-clamp-4">
+                <span className="text-[15px] sm:text-base break-words [overflow-wrap:anywhere] leading-relaxed select-none line-clamp-4">
                   {msg.text}
                 </span>
               </div>
