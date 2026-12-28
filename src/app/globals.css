@@ -540,3 +540,23 @@ html.light .hover\:border-slate-700:hover, html.light .hover\:border-white\/20:h
 /* Video letterbox stays dark in white mode too */
 html.light .bg-black:has(> video), html.light .bg-black:has(video) { background-color: #000; }
 html.light .screen-share-fullscreen, html.light .screen-share-pseudo-fullscreen { background-color: #000; }
+/* White-mode contrast fixes (live QA): demo mockup + badges/icons */
+html.light .demo-screen { background: radial-gradient(circle at 72% 32%,rgb(var(--brand-primary-rgb) / .18),transparent 26%),radial-gradient(circle at 45% 80%,rgb(var(--brand-secondary-rgb) / .16),transparent 34%),linear-gradient(135deg,#e0f2fe,#f1f5f9 65%,#ede9fe); }
+html.light .demo-screen__bar { background: rgba(15,23,42,.25); }
+html.light .demo-screen__copy span { color: #0369a1; font-weight: 700; }
+html.light .demo-screen__copy strong { color: #0f172a; }
+html.light .demo-screen__copy small { color: #475569; }
+html.light .demo-stage__label { color: #0369a1; background: rgba(255,255,255,.85); border-color: rgba(3,105,161,.35); }
+html.light .demo-window__hint { color: #475569; }
+html.light .demo-control--end { color: #be123c; border-color: rgba(190,18,60,.35); background: rgba(255,241,242,.9); }
+html.light .demo-control { color: #334155; }
+html.light .text-brand { color: #0369a1; }
+html.light .placeholder-slate-400::placeholder, html.light .placeholder-gray-400::placeholder { color: #64748b; opacity: 1; }
+html.light .room-shell footer button { color: #334155; }
+html.light .room-shell footer button[class*="rose"], html.light .room-shell footer button[class*="red"] { color: #be123c; }
+html.light .text-amber-300, html.light .text-amber-400 { color: #b45309; }
+html.light .text-rose-300, html.light .text-rose-400 { color: #be123c; }
+html.light .text-emerald-300, html.light .text-emerald-400, html.light .text-green-400 { color: #047857; }
+html.light .text-violet-300, html.light .text-violet-400, html.light .text-purple-400 { color: #6d28d9; }
+html.light .text-cyan-300, html.light .text-cyan-400 { color: #0369a1; }
+html.light .room-shell footer button.text-white { color: #ffffff; }
