@@ -37,7 +37,7 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
     >
       {symbolOnly ? (
         <Image
-          src="/logos/addaroom_icon_mark_dark.svg"
+          src="/logos/addaroom_icon_mark_dark.svg?v=2"
           alt="AddaRoom"
           width={current.height}
           height={current.height}
@@ -50,7 +50,7 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
         <>
           {/* Compact / mobile: icon mark only, so the header stays uncrowded. */}
           <Image
-            src="/logos/addaroom_icon_mark_dark.svg"
+            src="/logos/addaroom_icon_mark_dark.svg?v=2"
             alt="AddaRoom"
             width={current.height}
             height={current.height}
@@ -61,7 +61,7 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
           />
           {/* Desktop: full horizontal logo. */}
           <Image
-            src="/logos/addaroom_full_logo_dark.svg"
+            src="/logos/addaroom_full_logo_dark.svg?v=2"
             alt="AddaRoom"
             width={current.fullWidth}
             height={current.height}
@@ -88,7 +88,7 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
 export function BrandMark({ size = 48, pulse = false, className = "" }: { size?: number; pulse?: boolean; className?: string }) {
   return (
     <Image
-      src="/logos/addaroom_icon_mark_dark.svg"
+      src="/logos/addaroom_icon_mark_dark.svg?v=2"
       alt="AddaRoom"
       width={size}
       height={size}
