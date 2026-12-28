@@ -1822,22 +1822,19 @@ export function RoomView({
             Track.Source.ScreenShareAudio,
           );
           setScreenAudioAvailable(!!audioPublication?.track);
-          if (audioPublication?.track) {
-            // Tell the encoder this is music/movie audio, not speech.
-            try { audioPublication.track.mediaStreamTrack.contentHint = "music"; } catch {}
-            // APM is disabled at capture time in getScreenShareOptions;
-            // applyConstraints after capture cannot undo voice processing.
-            console.info("[AddaRoom] share audio settings", audioPublication.track.mediaStreamTrack.getSettings());
-            void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
+          if (audioPublication?.track && shareStart.audioSettings) {
             const captureSettings = {
-              ...audioPublication.track.mediaStreamTrack.getSettings(),
+              ...shareStart.audioSettings,
               displaySurface: shareStart.displaySurface ?? undefined,
             };
+            console.info("[AddaRoom] share audio settings", captureSettings);
+            void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
             const diag = describeShareAudio(captureSettings);
+            const quality = shareAudioQuality(captureSettings);
             setShareAudioDiag(diag);
-            setShareAudioPoor(shareAudioQuality(captureSettings) === "poor");
+            setShareAudioPoor(quality === "poor");
             pushToast(
-              shareAudioQuality(captureSettings) === "poor" ? "error" : "success",
+              quality === "poor" ? "error" : quality === "good" ? "success" : "info",
               diag,
               "screen-share-audio",
             );
@@ -1845,13 +1842,9 @@ export function RoomView({
           if (!audioPublication?.track) {
             pushToast(
               "error",
-              "You're sharing without sound — friends can't hear it. Stop and share again, and in Chrome/Edge pick the tab/window and tick \"Share tab audio\" (whole-screen shares often have no audio).",
-              "screen-share-audio",
-            );
-          } else if (isFirefoxBrowser()) {
-            pushToast(
-              "info",
-              "Firefox cannot capture system/tab audio at all — any movie sound friends hear is your mic picking up your speakers. For clear sound share from Chrome/Edge/Brave (tick \"Share tab audio\") or use the 🎬 movie stream.",
+              isFirefoxBrowser()
+                ? "Firefox shared video only. For movie sound, try Chrome, Edge or Brave with the audio checkbox enabled, or use the 🎬 Movie stream."
+                : "The browser shared video only. Try Entire screen + “Also share system audio” if offered, or share a browser tab with “Share tab audio” enabled.",
               "screen-share-audio",
             );
           }

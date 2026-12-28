@@ -83,28 +83,17 @@ export function isScreenShareSupported(): boolean {
 }
 
 export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShareCaptureOptions {
-  // Chromium getDisplayMedia silently enables full voice processing
-  // (APM: AGC/NS/EC, mono-first) by default — that is why shared movie
-  // audio sounded like a voice call with music cut. Reliable stereo
-  // (Discord-grade) requires turning APM OFF at capture time with
-  // explicit constraints; audio:true keeps APM on, and applyConstraints
-  // after capture is too late. restrictOwnAudio keeps the sharer's own
-  // voice out of system-audio capture (echo prevention).
-  // Bare `false` is only a preference in Chromium: APM can stay on and
-  // the capture silently becomes mono voice-processed audio (the
-  // "trash" share sound). {exact:false} forces APM off or fails with
-  // OverconstrainedError, which startScreenShareDirect retries once
-  // with bare-false constraints. channelCount/sampleRate stay ideal so
-  // a 44.1kHz/mono source does not fail capture outright.
+  // getDisplayMedia rejects mandatory min/exact constraints with TypeError.
+  // Request unprocessed stereo capture and check the returned track settings.
   const audio = {
-    echoCancellation: { exact: false },
-    noiseSuppression: { exact: false },
-    autoGainControl: { exact: false },
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
     channelCount: { ideal: 2 },
     sampleRate: { ideal: 48000 },
     restrictOwnAudio: true,
     suppressLocalAudioPlayback: false,
-    voiceIsolation: { exact: false },
+    voiceIsolation: false,
   } as ScreenShareCaptureOptions["audio"];
   const systemAudio = "include" as const;
   // windowAudio:'system' asks Chromium to offer system audio for window
@@ -120,7 +109,7 @@ export function getScreenShareOptions(mode: ScreenShareQualityMode): ScreenShare
       // clean stereo audio with no voice processing, and tell the encoder
       // this is motion content, not text.
       return {
-audio,
+        audio,
         systemAudio,
         windowAudio,
         contentHint: "motion",
@@ -144,7 +133,7 @@ audio,
       } as ScreenShareCaptureOptions;
     case "high60":
       return {
-audio,
+        audio,
         systemAudio,
         windowAudio,
         contentHint: "motion",
@@ -278,7 +267,7 @@ export function getScreenSharePublishOptions(
   }
 }
 
-/** Firefox screen-audio capture is notoriously robotic/limited. */
+/** Used to explain a video-only share on Firefox. */
 export function isFirefoxBrowser(
   ua: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): boolean {
@@ -301,8 +290,7 @@ export interface ShareAudioSettings {
  * e.g. "Share sound: stereo 48kHz · EC off · NS off · AGC off · monitor ✓"
  * APM left on (any of EC/NS/AGC true) is flagged with ⚠️ instead.
  */
-export function describeShareAudio(settings: ShareAudioSettings | null | undefined): string {
-  if (!settings) return "Share sound: on";
+export function describeShareAudio(settings: ShareAudioSettings): string {
   const channels = settings.channelCount === 2 ? "stereo" : settings.channelCount === 1 ? "mono" : "audio";
   const rate = settings.sampleRate ? ` ${Math.round(settings.sampleRate / 1000)}kHz` : "";
   const flag = (label: string, value: boolean | undefined) =>
@@ -311,22 +299,25 @@ export function describeShareAudio(settings: ShareAudioSettings | null | undefin
     flag("EC", settings.echoCancellation),
     flag("NS", settings.noiseSuppression),
     flag("AGC", settings.autoGainControl),
+    flag("VI", settings.voiceIsolation),
   ].filter(Boolean);
   const surface = settings.displaySurface ? ` · ${settings.displaySurface}` : "";
-  const apmOn = settings.echoCancellation || settings.noiseSuppression || settings.autoGainControl;
+  const quality = shareAudioQuality(settings);
+  const status = quality === "poor" ? " ⚠️" : quality === "good" ? " ✓" : "";
   const tail = apm.length ? ` · ${apm.join(" · ")}` : "";
-  return `Share sound: ${channels}${rate}${tail}${surface} ${apmOn ? "⚠️" : "✓"}`;
+  return `Share sound: ${channels}${rate}${tail}${surface}${status}`;
 }
 
-/** Discord-grade share audio needs a stereo 48kHz capture with voice
- *  processing OFF; mono, low-rate, or APM-on captures (typical Firefox /
- *  Chromium ignoring bare-false) can never sound clear. */
+/** Classify the capture settings exposed by the browser. */
 export function shareAudioQuality(settings: ShareAudioSettings | null | undefined): "good" | "poor" | "unknown" {
-  if (!settings || (settings.channelCount == null && settings.sampleRate == null)) return "unknown";
-  if (settings.echoCancellation || settings.noiseSuppression || settings.autoGainControl) return "poor";
+  if (!settings) return "unknown";
+  const processing = [settings.echoCancellation, settings.noiseSuppression, settings.autoGainControl];
+  if (settings.voiceIsolation || processing.some((enabled) => enabled === true)) return "poor";
   if (settings.channelCount === 1) return "poor";
   if (settings.sampleRate != null && settings.sampleRate < 44100) return "poor";
-  return settings.channelCount === 2 ? "good" : "unknown";
+  return settings.channelCount === 2 && settings.sampleRate != null && processing.every((enabled) => enabled === false)
+    ? "good"
+    : "unknown";
 }
 
 /** Belt-and-braces: pin the share-audio sender to 192kbps high priority
@@ -428,30 +419,6 @@ interface ScreenSharePublisher {
  * On any publish failure every captured track is stopped and anything
  * already published is unpublished — never a half-live share.
  */
-/**
- * Bare-false fallback used only when {exact:false} APM constraints are
- * rejected (OverconstrainedError): same share, voice processing merely
- * requested off. The picker may reappear for this one retry.
- */
-export function getDisplayMediaFallbackConstraints(
-  mode: ScreenShareQualityMode,
-): DisplayMediaConstraintsLike {
-  const constraints = getDisplayMediaConstraints(mode);
-  return {
-    ...constraints,
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: { ideal: 2 },
-      sampleRate: { ideal: 48000 },
-      restrictOwnAudio: true,
-      suppressLocalAudioPlayback: false,
-      voiceIsolation: false,
-    },
-  };
-}
-
 export async function startScreenShareDirect(
   participant: ScreenSharePublisher,
   mode: ScreenShareQualityMode,
@@ -459,17 +426,7 @@ export async function startScreenShareDirect(
     (constraints) =>
       navigator.mediaDevices.getDisplayMedia(constraints as DisplayMediaStreamOptions),
 ): Promise<{ hasAudio: boolean; audioSettings: ShareAudioSettings | null; displaySurface: string | null }> {
-  let stream: MediaStream;
-  try {
-    stream = await getDisplayMedia(getDisplayMediaConstraints(mode));
-  } catch (err) {
-    // {exact:false} APM-off is not satisfiable on this browser/source:
-    // retry ONCE with bare-false constraints rather than failing the
-    // share. Any other error (user cancelled the picker, denied) is
-    // final — never re-open the picker for those.
-    if ((err as { name?: string } | null)?.name !== "OverconstrainedError") throw err;
-    stream = await getDisplayMedia(getDisplayMediaFallbackConstraints(mode));
-  }
+  const stream = await getDisplayMedia(getDisplayMediaConstraints(mode));
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     stream.getTracks().forEach((track) => track.stop());
@@ -484,7 +441,10 @@ export async function startScreenShareDirect(
   }
   const audioTrack = stream.getAudioTracks()[0];
   const localAudio = audioTrack ? new LocalAudioTrack(audioTrack, undefined, false) : null;
-  if (localAudio) localAudio.source = Track.Source.ScreenShareAudio;
+  if (audioTrack && localAudio) {
+    localAudio.source = Track.Source.ScreenShareAudio;
+    try { audioTrack.contentHint = "music"; } catch { /* hint only */ }
+  }
 
   const published: Array<LocalVideoTrack | LocalAudioTrack> = [];
   try {

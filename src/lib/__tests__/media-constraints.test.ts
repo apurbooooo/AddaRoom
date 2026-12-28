@@ -14,7 +14,6 @@ import {
   shareQualityUploadMbps,
   shareQualityOption,
   describeShareAudio,
-  getDisplayMediaFallbackConstraints,
   startScreenShareDirect,
 } from "@/lib/media-constraints";
 
@@ -36,7 +35,7 @@ describe("screen share capture presets", () => {
   });
 
   it("Auto is an honest 1080p30 capture cap, not 'browser decides'", () => {
-    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: { exact: false }, channelCount: { ideal: 2 } });
+    expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, channelCount: { ideal: 2 } });
     expect(getScreenShareOptions("auto").resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
     expect(shareQualityOption("auto").spec).not.toMatch(/browser decides/i);
   });
@@ -65,8 +64,8 @@ describe("screen share capture presets", () => {
       width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: 30,
     });
     expect(constraints.audio).toMatchObject({
-      echoCancellation: { exact: false }, noiseSuppression: { exact: false },
-      autoGainControl: { exact: false }, voiceIsolation: { exact: false },
+      echoCancellation: false, noiseSuppression: false,
+      autoGainControl: false, voiceIsolation: false,
       channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 }, restrictOwnAudio: true,
     });
     expect(getDisplayMediaConstraints("high60", true).video).toEqual({
@@ -90,16 +89,15 @@ describe("screen share capture presets", () => {
     expect(options.resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
     expect(options.contentHint).toBe("motion");
     expect(options.systemAudio).toBe("include");
-    // APM off at capture time = Discord-grade stereo (research-based).
     expect(options.audio).toEqual({
-      echoCancellation: { exact: false },
-      noiseSuppression: { exact: false },
-      autoGainControl: { exact: false },
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
       channelCount: { ideal: 2 },
       sampleRate: { ideal: 48000 },
       restrictOwnAudio: true,
       suppressLocalAudioPlayback: false,
-      voiceIsolation: { exact: false },
+      voiceIsolation: false,
     });
   });
 
@@ -178,7 +176,11 @@ describe("shareAudioQuality", () => {
   it("flags mono/low-rate as poor, stereo 48k as good", () => {
     expect(shareAudioQuality({ channelCount: 1, sampleRate: 48000 })).toBe("poor");
     expect(shareAudioQuality({ channelCount: 2, sampleRate: 16000 })).toBe("poor");
-    expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000 })).toBe("good");
+    expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000 })).toBe("unknown");
+    expect(shareAudioQuality({
+      channelCount: 2, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    })).toBe("good");
+    expect(shareAudioQuality({ voiceIsolation: true })).toBe("poor");
     expect(shareAudioQuality(null)).toBe("unknown");
     expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000, echoCancellation: true })).toBe("poor");
     expect(shareAudioQuality({ channelCount: 2, sampleRate: 48000, noiseSuppression: true })).toBe("poor");
@@ -195,17 +197,7 @@ describe("shareAudioQuality", () => {
     })).toContain("⚠️");
   });
 
-  it("fallback constraints are bare-false, system audio kept", () => {
-    const fallback = getDisplayMediaFallbackConstraints("movie");
-    expect(fallback.audio).toMatchObject({
-      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-      restrictOwnAudio: true,
-    });
-    expect(fallback.systemAudio).toBe("include");
-    expect(fallback.windowAudio).toBe("system");
-  });
-
-  it("retries once with bare-false only on OverconstrainedError", async () => {
+  it("captures once and publishes screen audio with the music hint already set", async () => {
     const calls: unknown[] = [];
     const fakeTrack = (kind: string) => ({
       kind, contentHint: "", stop: () => {}, readyState: "live",
@@ -220,7 +212,13 @@ describe("shareAudioQuality", () => {
       getAudioTracks: () => [fakeTrack("audio")],
       getTracks: () => [],
     };
-    const participant = { publishTrack: async () => {}, unpublishTrack: async () => {} };
+    const published: Array<{ source: string; hint: string }> = [];
+    const participant = {
+      publishTrack: async (track: { source: string; mediaStreamTrack: MediaStreamTrack }) => {
+        published.push({ source: track.source, hint: track.mediaStreamTrack.contentHint });
+      },
+      unpublishTrack: async () => {},
+    };
     // LocalAudioTrack construction touches the MediaStream global.
     (globalThis as Record<string, unknown>).MediaStream ??= class {
       constructor(private tracks: unknown[] = []) {}
@@ -230,19 +228,26 @@ describe("shareAudioQuality", () => {
     };
     const result = await startScreenShareDirect(participant as never, "movie", async (c) => {
       calls.push(c);
-      if (calls.length === 1) {
-        const err = new Error("exact APM off unsatisfiable");
-        err.name = "OverconstrainedError";
-        throw err;
-      }
       return stream as never;
     });
-    expect(calls).toHaveLength(2);
-    expect((calls[1] as { audio: Record<string, unknown> }).audio.echoCancellation).toBe(false);
+    expect(calls).toEqual([getDisplayMediaConstraints("movie")]);
+    expect(published).toEqual([
+      { source: "screen_share", hint: "motion" },
+      { source: "screen_share_audio", hint: "music" },
+    ]);
     expect(result.hasAudio).toBe(true);
     expect(result.displaySurface).toBe("monitor");
 
-    // Picker cancel must NOT retry (no second picker).
+    published.length = 0;
+    const silent = await startScreenShareDirect(participant, "movie", async () => ({
+      ...stream, getAudioTracks: () => [],
+    }) as unknown as MediaStream);
+    expect(silent).toEqual({ hasAudio: false, audioSettings: null, displaySurface: "monitor" });
+    expect(published).toEqual([{ source: "screen_share", hint: "motion" }]);
+  });
+
+  it("propagates picker cancellation after one request", async () => {
+    const participant = { publishTrack: async () => {}, unpublishTrack: async () => {} };
     let cancelCalls = 0;
     await expect(startScreenShareDirect(participant as never, "movie", async () => {
       cancelCalls += 1;
