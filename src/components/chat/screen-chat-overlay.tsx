@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { memo, useEffect, useState } from "react";
 import { ChatMessagePacket, OverlayChatConfig } from "@/types";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 
@@ -13,13 +13,94 @@ interface ScreenChatOverlayProps {
 const MAX_VISIBLE = 5;
 const EXIT_FADE_MS = 700;
 
+interface OverlayMessageProps {
+  msg: ChatMessagePacket;
+  isMe: boolean;
+  onRight: boolean;
+  opacity: number;
+  maxAgeMs: number;
+}
+
+/**
+ * One overlay bubble. Fade-in and fade-out are pure CSS animations
+ * (opacity + translate3d, compositor-driven) on nested elements, so
+ * there is no per-frame JS or layout work and nothing to jank:
+ * - inner element animates in once on mount;
+ * - outer element animates out with a delay that lands it exactly at
+ *   the message's expiry, then the parent's tick unmounts it.
+ * Delays are anchored to the mount time (stable across re-renders, so
+ * animations never restart); a message that is already old when it
+ * mounts gets negative delays and joins mid-animation.
+ */
+const OverlayMessage = memo(function OverlayMessage({
+  msg,
+  isMe,
+  onRight,
+  opacity,
+  maxAgeMs,
+}: OverlayMessageProps) {
+  const [mountedAt] = useState(() => Date.now());
+  const enterDelayMs = msg.timestamp - mountedAt;
+  const exitDelayMs = msg.timestamp + maxAgeMs - EXIT_FADE_MS - mountedAt;
+
+  return (
+    <div
+      className="overlay-msg-out max-w-full"
+      style={
+        {
+          animationDelay: `${exitDelayMs}ms`,
+          "--overlay-opacity": opacity,
+          "--overlay-exit-x": onRight ? "0.75rem" : "-0.75rem",
+        } as React.CSSProperties
+      }
+    >
+      <div
+        className={`overlay-msg-in flex max-w-full items-start gap-2.5 ${
+          onRight ? "flex-row-reverse" : ""
+        }`}
+        style={
+          {
+            animationDelay: `${enterDelayMs}ms`,
+            "--overlay-enter-x": onRight ? "1.25rem" : "-1.25rem",
+          } as React.CSSProperties
+        }
+      >
+        <AvatarPortrait
+          avatarId={msg.avatar || msg.senderId}
+          size={42}
+          className="shrink-0 border border-white/20 shadow-md"
+        />
+        {/* No backdrop-blur: a static blur under an animating opacity
+            forces a repaint every frame on mobile GPUs. The bubble
+            backgrounds are already near-opaque, so the look is the same. */}
+        <div
+          className={`flex min-w-0 flex-col px-4 py-2.5 rounded-2xl shadow-lg border ${
+            onRight ? "rounded-tr-md" : "rounded-tl-md"
+          } ${
+            isMe
+              ? "bg-brand/15 border-brand/30 text-white"
+              : "bg-black/85 border-white/15 text-gray-100"
+          }`}
+        >
+          <span className="font-bold text-[13px] tracking-wide text-brand">
+            {msg.senderName}
+          </span>
+          <span className="text-[15px] sm:text-base break-words [overflow-wrap:anywhere] leading-relaxed select-none line-clamp-4">
+            {msg.text}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export function ScreenChatOverlay({
   messages,
   currentParticipantId,
   config,
 }: ScreenChatOverlayProps) {
-  // Own ticking clock so messages fade out on schedule even when the parent
-  // does not re-render.
+  // Own ticking clock so expired messages unmount on schedule even when
+  // the parent does not re-render. The fade itself is CSS, not this tick.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!config.enabled) return;
@@ -69,45 +150,16 @@ export function ScreenChatOverlay({
           onRight ? "items-end" : "items-start"
         }`}
       >
-        {visibleMessages.map((msg) => {
-          const isMe = msg.senderId === currentParticipantId;
-          const remainingMs = maxAgeMs - (now - msg.timestamp);
-          const exitFade =
-            remainingMs < EXIT_FADE_MS ? Math.max(0, remainingMs / EXIT_FADE_MS) : 1;
-          return (
-            <div
-              key={msg.id}
-              className={`flex max-w-full items-start gap-2.5 transition-opacity duration-300 ${
-                onRight
-                  ? "flex-row-reverse animate-in slide-in-from-right-5 fade-in duration-300"
-                  : "animate-in slide-in-from-left-2 fade-in duration-300"
-              }`}
-              style={{ opacity: config.opacity * exitFade }}
-            >
-              <AvatarPortrait
-                avatarId={msg.avatar || msg.senderId}
-                size={42}
-                className="shrink-0 border border-white/20 shadow-md"
-              />
-              <div
-                className={`flex min-w-0 flex-col px-4 py-2.5 rounded-2xl backdrop-blur-md shadow-lg border ${
-                  onRight ? "rounded-tr-md" : "rounded-tl-md"
-                } ${
-                  isMe
-                    ? "bg-brand/15 border-brand/30 text-white"
-                    : "bg-black/85 border-white/15 text-gray-100"
-                }`}
-              >
-                <span className="font-bold text-[13px] tracking-wide text-brand">
-                  {msg.senderName}
-                </span>
-                <span className="text-[15px] sm:text-base break-words [overflow-wrap:anywhere] leading-relaxed select-none line-clamp-4">
-                  {msg.text}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+        {visibleMessages.map((msg) => (
+          <OverlayMessage
+            key={msg.id}
+            msg={msg}
+            isMe={msg.senderId === currentParticipantId}
+            onRight={onRight}
+            opacity={config.opacity}
+            maxAgeMs={maxAgeMs}
+          />
+        ))}
       </div>
     </div>
   );
