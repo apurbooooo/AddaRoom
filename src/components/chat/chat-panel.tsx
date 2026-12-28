@@ -130,7 +130,15 @@ export function ChatPanel({
     }, []);
     useEffect(() => {
         if (!actionMenu) return;
-        const close = () => setActionMenu(null);
+        // Ignore presses inside the menu itself: closing on pointerdown
+        // would unmount the emoji button before its click fires, so the
+        // picker closed but no reaction was ever applied. (Relying on
+        // the menu's React onPointerDown stopPropagation is not enough —
+        // this native document listener can run first.)
+        const close = (event?: PointerEvent) => {
+            if ((event?.target as HTMLElement | null)?.closest?.('[data-message-action-menu]')) return;
+            setActionMenu(null);
+        };
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
         document.addEventListener("pointerdown", close);
         document.addEventListener("keydown", onKey);
@@ -446,6 +454,7 @@ export function ChatPanel({
             {actionMenu && (
                 <div
                     role="menu"
+                    data-message-action-menu
                     aria-label="Message actions"
                     className="fixed z-[90] w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/15 bg-[#161616]/95 p-2 shadow-2xl backdrop-blur"
                     style={{

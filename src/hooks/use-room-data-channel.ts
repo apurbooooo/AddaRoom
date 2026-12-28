@@ -65,6 +65,28 @@ const reactionPacketSchema = z.object({
 });
 
 export const MESSAGE_REACTION_EMOJIS = ["❤️", "😂", "🔥", "👍", "😮", "😢"] as const;
+/**
+ * Pure toggle/apply for message reactions: returns a new map with
+ * `emoji` set for (messageId, senderId), or removed when emoji is null.
+ * Used for BOTH the local optimistic update and remote packets so the
+ * sender's own reaction renders immediately, not only after a broadcast
+ * round-trip (LiveKit never echoes data back to its sender).
+ */
+export function applyMessageReaction(
+  prev: Map<string, Map<string, string>>,
+  messageId: string,
+  senderId: string,
+  emoji: string | null,
+): Map<string, Map<string, string>> {
+  const next = new Map(prev);
+  const forMessage = new Map(next.get(messageId) ?? []);
+  if (emoji) forMessage.set(senderId, emoji);
+  else forMessage.delete(senderId);
+  if (forMessage.size) next.set(messageId, forMessage);
+  else next.delete(messageId);
+  return next;
+}
+
 const messageReactionPacketSchema = z.object({
   type: z.literal("message_reaction"),
   id: idSchema,
@@ -371,15 +393,9 @@ export function useRoomDataChannel(
           const now = Date.now();
           if (now - (lastMessageReactionAt.current.get(data.senderId) ?? 0) < 250) break;
           lastMessageReactionAt.current.set(data.senderId, now);
-          setMessageReactions((prev) => {
-            const next = new Map(prev);
-            const forMessage = new Map(next.get(data.messageId) ?? []);
-            if (data.emoji) forMessage.set(data.senderId, data.emoji);
-            else forMessage.delete(data.senderId);
-            if (forMessage.size) next.set(data.messageId, forMessage);
-            else next.delete(data.messageId);
-            return next;
-          });
+          setMessageReactions((prev) =>
+            applyMessageReaction(prev, data.messageId, data.senderId, data.emoji),
+          );
           break;
         }
         case "typing": {
@@ -564,15 +580,11 @@ export function useRoomDataChannel(
       lastOwnMessageReactionAt.current = now;
       const mine = messageReactions.get(messageId)?.get(currentParticipantId);
       const nextEmoji = mine === emoji ? null : emoji;
-      setMessageReactions((prev) => {
-        const next = new Map(prev);
-        const forMessage = new Map(next.get(messageId) ?? []);
-        if (nextEmoji) forMessage.set(currentParticipantId, nextEmoji);
-        else forMessage.delete(currentParticipantId);
-        if (forMessage.size) next.set(messageId, forMessage);
-        else next.delete(messageId);
-        return next;
-      });
+      // Optimistic local apply: LiveKit does not echo data to its
+      // sender, so without this the own reaction never renders.
+      setMessageReactions((prev) =>
+        applyMessageReaction(prev, messageId, currentParticipantId, nextEmoji),
+      );
       const packet: MessageReactionPacket = {
         type: "message_reaction",
         id: `mr_${now}_${Math.random().toString(36).slice(2, 9)}`,
