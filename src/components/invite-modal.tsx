@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import QRCode from "qrcode";
+import { brandedQrDataUrl } from "@/lib/branded-qr";
 import { Copy, Check, Share2, X, QrCode } from "lucide-react";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
@@ -30,18 +30,13 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle, isLocked, ha
 
   useEffect(() => {
     if (isOpen && inviteUrl) {
-      setQrDataUrl("");
-      setQrError(false);
-      QRCode.toDataURL(inviteUrl, {
-        width: 240,
-        margin: 2,
-        color: {
-          dark: "#0f172a",
-          light: "#ffffff",
-        },
-      })
-        .then((url) => { setQrDataUrl(url); setQrError(false); })
-        .catch(() => { setQrDataUrl(""); setQrError(true); });
+      try {
+        setQrDataUrl(brandedQrDataUrl(inviteUrl));
+        setQrError(false);
+      } catch {
+        setQrDataUrl("");
+        setQrError(true);
+      }
     }
   }, [isOpen, inviteUrl]);
 

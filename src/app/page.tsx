@@ -17,6 +17,7 @@ const QrScanner = dynamic(
 );
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { soundManager } from "@/lib/sound-effects";
+import { normalizeRoomCode } from "@/lib/room-code";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import {
   ArrowUpRight,
@@ -90,9 +91,9 @@ export default function LandingPage() {
 
   const handleJoinByCode = (event: React.FormEvent) => {
     event.preventDefault();
-    const clean = joinCode.trim().toLowerCase().replace(/[\s–—]+/g, "-");
-    if (!/^[a-z0-9]{5}-[a-z0-9]{5}$/.test(clean)) {
-      setJoinCodeError("Room codes look like a1b2c-d3e4f — five letters or digits, a hyphen, then five more.");
+    const clean = normalizeRoomCode(joinCode);
+    if (!clean) {
+      setJoinCodeError("Room codes look like kap-729 — three letters, a hyphen, then three numbers.");
       return;
     }
     setJoinCodeError(null);
@@ -144,7 +145,7 @@ export default function LandingPage() {
             <div className="demo-window">
               <div className="demo-window__topbar">
                 <div className="demo-window__dots"><i /><i /><i /></div>
-                <div className="demo-window__crumb"><span className="signal-pulse" /> Our Adda <span className="demo-window__code">a1b2c-d3e4f</span></div>
+                <div className="demo-window__crumb"><span className="signal-pulse" /> Our Adda <span className="demo-window__code">kap-729</span></div>
                 <div className="demo-window__live"><Wifi className="h-3 w-3" /> LIVE</div>
               </div>
               <div className="demo-window__body">
@@ -188,7 +189,7 @@ export default function LandingPage() {
 
       <CreateRoomModal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
       {isScannerOpen && <QrScanner onClose={() => setIsScannerOpen(false)} onCode={(code) => { setIsScannerOpen(false); setIsJoinCodeOpen(false); router.push(`/join/${encodeURIComponent(code)}?scan=1`); }} />}
-      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="e.g. a1b2c-d3e4f" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form><div className="code-modal__divider"><span>or</span></div><button className="button button--ghost button--large code-modal__scan" type="button" onClick={() => { soundManager.unlock(); setIsScannerOpen(true); }}><QrCode className="h-4 w-4" /> Scan QR code</button></div></div>}
+      {isJoinCodeOpen && <div className="modal-backdrop" {...codeModal.backdropProps}><div ref={codeModal.dialogRef} {...codeModal.dialogProps} aria-label="Join a room with a code" className="code-modal"><button className="code-modal__close" onClick={() => setIsJoinCodeOpen(false)} aria-label="Close"><X className="h-4 w-4" /></button><div className="eyebrow"><span className="eyebrow__dot" /> Join a room</div><h2>Enter your invite code.</h2><p>Use the code your friend sent you to step straight into the room. Anyone with the code can join unless the host locked the room or set a password.</p><form onSubmit={handleJoinByCode}><label htmlFor="join-code">Room code</label><input id="join-code" data-autofocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={joinCode} onChange={(event) => { setJoinCode(event.target.value); setJoinCodeError(null); }} placeholder="e.g. kap-729" aria-describedby={joinCodeError ? "join-code-error" : undefined} />{joinCodeError && <p id="join-code-error" role="alert">{joinCodeError}</p>}<button className="button button--primary button--large" type="submit" disabled={!joinCode.trim()}>Continue <ArrowUpRight className="h-4 w-4" /></button></form><div className="code-modal__divider"><span>or</span></div><button className="button button--ghost button--large code-modal__scan" type="button" onClick={() => { soundManager.unlock(); setIsScannerOpen(true); }}><QrCode className="h-4 w-4" /> Scan QR code</button></div></div>}
     </AnimatedBackground>
   );
 }

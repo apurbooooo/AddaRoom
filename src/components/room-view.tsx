@@ -203,25 +203,48 @@ function UsageWarningBanner({
   roomCreatedAtMs: number;
   participantCount: number;
 }) {
-  const [dismissed, setDismissed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  // Shown once per 90-minute threshold: appears, stays 5s, fades out on
+  // its own (or via the x), and does not return until the next threshold.
+  const [shownThreshold, setShownThreshold] = useState(0);
+  const [phase, setPhase] = useState<"hidden" | "visible" | "fading">("hidden");
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => () => { timersRef.current.forEach(clearTimeout); }, []);
   const elapsedSeconds = Math.max(0, Math.floor((now - roomCreatedAtMs) / 1000));
-  if (dismissed || elapsedSeconds < 5400) return null;
+  const threshold = Math.floor(elapsedSeconds / 5400);
+  useEffect(() => {
+    if (threshold < 1 || threshold <= shownThreshold) return;
+    setShownThreshold(threshold);
+    setPhase("visible");
+    timersRef.current.forEach(clearTimeout);
+    timersRef.current = [
+      setTimeout(() => setPhase("fading"), 5000),
+      setTimeout(() => setPhase("hidden"), 5600),
+    ];
+  }, [threshold, shownThreshold]);
+  const dismiss = () => {
+    timersRef.current.forEach(clearTimeout);
+    setPhase("fading");
+    timersRef.current = [setTimeout(() => setPhase("hidden"), 600)];
+  };
+  // Visible only during its 5s window (+ fade); hidden between thresholds.
+  const fadingOut = phase === "fading";
+  if (phase === "hidden" || threshold < 1 || threshold !== shownThreshold) return null;
   const minutes = Math.floor(elapsedSeconds / 60);
   const usedHours = ((elapsedSeconds / 3600) * Math.max(1, participantCount)).toFixed(1);
   return (
-    <div className="flex justify-center px-3 pt-2 z-30 animate-in fade-in slide-in-from-top-2 duration-500" role="alert">
+    <div className={`flex justify-center px-3 pt-2 z-30 animate-in fade-in slide-in-from-top-2 duration-500 transition-all ${fadingOut ? "pointer-events-none -translate-y-1 opacity-0 duration-500" : "opacity-100"}`} role="alert">
       <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-amber-300/30 bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-cyan-400/10 py-1.5 pl-3 pr-1.5 text-xs font-medium text-amber-50 shadow-[0_4px_24px_rgba(245,158,11,0.18)] backdrop-blur-md">
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[11px]" aria-hidden="true">⏳</span>
         <span className="truncate">
           {minutes} min adda · ~{usedHours} of 100 free hrs used
         </span>
         <button
-          onClick={() => setDismissed(true)}
+          onClick={dismiss}
           className="shrink-0 rounded-full p-1 text-amber-200/80 transition-colors hover:bg-amber-400/20 hover:text-white"
           aria-label="Dismiss usage notice"
         >

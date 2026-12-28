@@ -30,7 +30,7 @@ export async function POST(req: Request) {
 
     // Room-code collision retry: regenerate the code and try again.
     let created: Awaited<ReturnType<typeof roomStore.createRoom>> | null = null;
-    for (let attempt = 0; attempt < 5 && !created; attempt++) {
+    for (let attempt = 0; attempt < 12 && !created; attempt++) {
       try {
         created = await roomStore.createRoom({
           roomCode: generateRoomCode(),

@@ -222,7 +222,9 @@ describe("validation strictness", () => {
   });
 
   it("room code format", () => {
-    expect(normalizeRoomCode("ABCDE-FGHJK")).toBe("abcde-fghjk");
+    expect(normalizeRoomCode("ABCDE-FGHJK")).toBe("abcde-fghjk"); // legacy
+    expect(normalizeRoomCode("KAP-729")).toBe("kap-729"); // new easy format
+    expect(normalizeRoomCode("kap729")).toBe("kap-729");
     expect(normalizeRoomCode("abcde")).toBeNull();
     expect(normalizeRoomCode("abcde-fghj0")).toBeNull(); // 0 not in charset
     expect(normalizeRoomCode("../../etc")).toBeNull();

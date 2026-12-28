@@ -1,9 +1,10 @@
 import crypto from "crypto";
 
 export function generateRoomCode(): string {
-  // Format: 5 characters - 5 characters (~49.5 bits, no ambiguous 0/O or 1/I/l)
-  const charset = "23456789abcdefghjkmnpqrstuvwxyz";
-  const getRand = (len: number) => {
+  // Format: 3 letters - 3 digits, e.g. "kap-729" (see lib/room-code.ts).
+  // No ambiguous i/l/o or 0/1. Crypto-random with rejection sampling so
+  // every character is uniformly distributed.
+  const getRand = (charset: string, len: number) => {
     let res = "";
     const limit = 256 - (256 % charset.length);
     while (res.length < len) {
@@ -15,21 +16,16 @@ export function generateRoomCode(): string {
     }
     return res;
   };
-  return `${getRand(5)}-${getRand(5)}`;
+  return `${getRand("abcdefghjkmnpqrstuvwxyz", 3)}-${getRand("23456789", 3)}`;
 }
 
-/** Canonical room-code shape: 5-5 chars from the unambiguous charset above. */
-export const ROOM_CODE_PATTERN = /^[23456789abcdefghjkmnpqrstuvwxyz]{5}-[23456789abcdefghjkmnpqrstuvwxyz]{5}$/;
-
-/** Normalize user-supplied code (trim + lowercase); null if malformed. */
-export function normalizeRoomCode(input: string): string | null {
-  const normalized = input.trim().toLowerCase();
-  return ROOM_CODE_PATTERN.test(normalized) ? normalized : null;
-}
-
-export function isValidRoomCode(input: string): boolean {
-  return normalizeRoomCode(input) !== null;
-}
+export {
+  ROOM_CODE_PATTERN,
+  NEW_ROOM_CODE_PATTERN,
+  LEGACY_ROOM_CODE_PATTERN,
+  normalizeRoomCode,
+  isValidRoomCode,
+} from "./room-code";
 
 export function generateSecureId(prefix = ""): string {
   const rand = crypto.randomBytes(16).toString("hex");
