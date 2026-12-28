@@ -22,6 +22,7 @@ import {
     type ZoomerPresence,
 } from "@/lib/viewing-options";
 import { fullscreenStrategy } from "@/lib/mobile-support";
+import { attachRampVolume, ensureShareAudioLimiter, resumeShareAudio, shareAudioContextRunning } from "@/lib/share-audio-output";
 import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "./share-quality-picker";
 import { useEffect, useRef, useState } from "react";
@@ -81,6 +82,19 @@ export function ScreenShareStage({
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const audioRef = useRef<HTMLAudioElement>(null);
+    // iOS blocks share-audio autoplay until a gesture: show a tap pill
+    // instead of silently having no sound until zoom/fullscreen.
+    const [needsTapForSound, setNeedsTapForSound] = useState(false);
+    const attachStartedAtRef = useRef(0);
+    const playShareAudio = () => {
+        const audio = audioRef.current;
+        if (!audio) return;
+        ensureShareAudioLimiter(audio);
+        void resumeShareAudio(audio);
+        audio.play()
+            .then(() => setNeedsTapForSound(!shareAudioContextRunning(audio)))
+            .catch(() => setNeedsTapForSound(true));
+    };
 
     const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
     // iOS Safari has no element fullscreen for divs: pseudo-fullscreen
@@ -154,9 +168,14 @@ export function ScreenShareStage({
             // Check for screen audio
             screenAudioPub = participant.getTrackPublication(Track.Source.ScreenShareAudio);
             if (screenAudioPub?.track && audioRef.current && !isLocal) {
-                if (!screenAudioPub.track.attachedElements.includes(audioRef.current)) screenAudioPub.track.attach(audioRef.current);
-                audioRef.current.volume = 1;
-                audioRef.current.play().catch(() => {});
+                if (!screenAudioPub.track.attachedElements.includes(audioRef.current)) {
+                    screenAudioPub.track.attach(audioRef.current);
+                    // Fade in from 0 (ducking interval ramps up) — never
+                    // blast the viewer at full volume on attach.
+                    audioRef.current.volume = 0;
+                    attachStartedAtRef.current = performance.now();
+                }
+                playShareAudio();
             }
         };
 
@@ -168,8 +187,12 @@ export function ScreenShareStage({
                 screenTrackPub = participant.getTrackPublication(Track.Source.ScreenShare);
             }
             if (track.source === Track.Source.ScreenShareAudio && audioRef.current && !isLocal) {
-                if (!track.attachedElements.includes(audioRef.current)) track.attach(audioRef.current);
-                audioRef.current.play().catch(() => {});
+                if (!track.attachedElements.includes(audioRef.current)) {
+                    track.attach(audioRef.current);
+                    audioRef.current.volume = 0;
+                    attachStartedAtRef.current = performance.now();
+                }
+                playShareAudio();
                 screenAudioPub = participant.getTrackPublication(Track.Source.ScreenShareAudio);
             }
         };
@@ -267,9 +290,10 @@ export function ScreenShareStage({
                     messageDuckUntil: messageDuckUntilRef.current,
                     now: Date.now(),
                 });
-                audio.volume = rampVolume(audio.volume, target, now - last);
+                const rampCap = attachRampVolume(now - attachStartedAtRef.current);
+                audio.volume = rampVolume(audio.volume, Math.min(target, rampCap), now - last);
                 // Watchdog: never sit below full volume when not ducking.
-                if (target === 1 && audio.volume < 0.99 && now - last > 1000) audio.volume = 1;
+                if (target === 1 && rampCap >= 1 && audio.volume < 0.99 && now - last > 1000) audio.volume = 1;
             }
             last = now;
         };
@@ -531,6 +555,7 @@ export function ScreenShareStage({
             ref={containerRef}
             data-zoom-stage
             onPointerMove={revealControls}
+            onPointerDown={() => { if (!isLocal) playShareAudio(); }}
             onClick={(event) => {
                 // Tap the video/stage itself toggles chrome in fullscreen;
                 // taps on buttons/inputs keep their own behavior.
@@ -555,7 +580,7 @@ export function ScreenShareStage({
                     autoPlay
                     playsInline
                     muted={isLocal}
-                    className="w-full h-full object-contain touch-none"
+                    className="absolute inset-0 w-full h-full object-contain touch-none"
                     style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
                     onPointerDown={handleZoomPointerDown}
                     onPointerMove={handleZoomPointerMove}
@@ -580,14 +605,24 @@ export function ScreenShareStage({
                 </div>
             )}
             {isFullscreen && isPortrait && (
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 rounded-full border border-white/15 bg-black/75 px-4 py-2 text-xs text-white shadow-lg sm:hidden" role="status">
+                <div className="pointer-events-none absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 whitespace-nowrap rounded-full border border-white/15 bg-black/75 px-4 py-2 text-xs text-white shadow-lg sm:hidden" role="status">
                     Rotate your phone for a wider view
                 </div>
             )}
-            {fullscreenHint && <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-2rem)] rounded-xl border border-white/15 bg-black/90 px-4 py-3 text-center text-xs text-white shadow-xl" role="status">{fullscreenHint}</div>}
+            {fullscreenHint && <div className="pointer-events-none absolute bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-2rem)] rounded-xl border border-white/15 bg-black/90 px-4 py-3 text-center text-xs text-white shadow-xl" role="status">{fullscreenHint}</div>}
 
             {/* Audio Element for Screen Audio */}
             {!isLocal && <audio ref={audioRef} autoPlay playsInline muted={isMuted} />}
+            {!isLocal && needsTapForSound && !isMuted && (
+                <button
+                    type="button"
+                    onClick={playShareAudio}
+                    className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-brand/40 bg-black/85 px-4 py-2 text-xs font-semibold text-brand shadow-lg"
+                    aria-label="Tap for sound"
+                >
+                    <Volume2 className="w-4 h-4" /> Tap for sound
+                </button>
+            )}
 
             {/* Live Screen Chat Overlay mounted over the video */}
             <ScreenChatOverlay messages={messages} currentParticipantId={currentParticipantId} config={overlayConfig} />
@@ -606,13 +641,9 @@ export function ScreenShareStage({
                     </div>
 
                     {/* Actual stream resolution and FPS badge */}
-                    {actualResolution && (
-                        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-[11px] font-mono text-emerald-400 shadow-lg">
-                            <span>
-                                {actualResolution.width}x{actualResolution.height}
-                            </span>
-                        </div>
-                    )}
+                    <div className={`hidden sm:flex min-w-[5.5rem] justify-center items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-[11px] font-mono text-emerald-400 shadow-lg ${actualResolution ? "" : "invisible"}`} aria-hidden={!actualResolution}>
+                        <span>{actualResolution ? `${actualResolution.width}x${actualResolution.height}` : "0000x0000"}</span>
+                    </div>
                 </div>
 
                 <div className={`flex items-center gap-1.5 pointer-events-auto ${showChat ? "invisible" : ""}`}>

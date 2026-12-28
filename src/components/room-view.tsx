@@ -1882,6 +1882,11 @@ export function RoomView({
             Track.Source.ScreenShareAudio,
           );
           setScreenAudioAvailable(!!audioPublication?.track);
+          // Feedback guard: open mic + system/playback share audio on
+          // speakers loops the share back into the room as blast noise.
+          if (audioPublication?.track && room.localParticipant.isMicrophoneEnabled) {
+            pushToast("info", "Your mic is on while sharing system sound — mute it or use headphones so friends don't hear feedback noise.", "screen-share-audio");
+          }
           if (audioPublication?.track && shareStart.audioSettings) {
             const captureSettings: ShareAudioSettings = {
               ...shareStart.audioSettings,

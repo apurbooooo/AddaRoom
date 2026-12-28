@@ -46,10 +46,11 @@ export function useAudioPlayback(room: Room | undefined) {
     }
   }, [room]);
 
-  // If autoplay is blocked, the first user gesture anywhere retries playback
-  // so the banner only lingers when audio is genuinely still blocked.
+  // Any user gesture anywhere in the room retries playback: iOS can
+  // block the share-audio element even when canPlaybackAudio looks fine,
+  // and sound must start without needing a zoom/fullscreen tap first.
   useEffect(() => {
-    if (!room || canPlayAudio) return;
+    if (!room) return;
     const unlock = () => {
       void startAudio();
     };
@@ -59,7 +60,7 @@ export function useAudioPlayback(room: Room | undefined) {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, [room, canPlayAudio, startAudio]);
+  }, [room, startAudio]);
 
   return { canPlayAudio, startAudio };
 }

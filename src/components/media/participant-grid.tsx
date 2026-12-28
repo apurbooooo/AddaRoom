@@ -75,7 +75,7 @@ export function ParticipantGrid({
     return (
       <div className="flex-1 flex flex-col md:flex-row gap-3 p-2 sm:p-3 lg:p-5 overflow-hidden h-full bg-[#070707]">
         {/* Main Stage: Screen Share */}
-        <div className="flex-1 h-full min-h-[280px] rounded-3xl border border-white/[0.06] bg-[#0d0d0d] p-1.5 shadow-2xl shadow-black/40">
+        <div className="flex-1 min-h-0 min-w-0 rounded-3xl border border-white/[0.06] bg-[#0d0d0d] p-1.5 shadow-2xl shadow-black/40">
           <ScreenShareStage
             participant={screenSharer}
             isLocal={screenSharer === localParticipant}
@@ -106,7 +106,7 @@ export function ParticipantGrid({
           .map((p) => <HiddenShareAudio key={`share-audio-${p.identity}`} participant={p} />)}
 
         {/* Compact Participant Strip */}
-        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto scrollable-panel max-h-40 md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2 max-md:landscape:hidden">
+        <div className="flex md:flex-col gap-2.5 overflow-x-auto md:overflow-y-auto scrollable-panel h-28 md:h-auto md:max-h-full md:w-56 flex-shrink-0 rounded-2xl bg-[#0d0d0d]/80 p-2 max-md:landscape:hidden">
           {humanParticipants.map((p) => (
             <div
               key={p.identity}
