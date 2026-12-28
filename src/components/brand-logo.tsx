@@ -14,14 +14,15 @@ interface BrandLogoProps {
 
 // AddaRoom is dark-only (html.dark, near-black surfaces), so the dark
 // variants from public/logos/ are used throughout:
-// - full logo: addaroom_full_logo_dark.svg (840x220)
-// - icon mark: addaroom_icon_mark_dark.svg (240x240)
+// - full logo: addaroom_full_logo_dark.svg (800x192, transparent —
+//   no badge background, so it blends into the navy theme)
+// - icon mark: addaroom_icon_mark_dark.svg (180x192, transparent)
 // Heights: sm 28px (footer / room header), md 36px (site header),
 // lg 44px. Widths follow each asset's aspect ratio — no distortion.
 const sizes = {
-  sm: { height: 28, fullWidth: 107 },
-  md: { height: 36, fullWidth: 137 },
-  lg: { height: 44, fullWidth: 168 },
+  sm: { height: 28, fullWidth: 117 },
+  md: { height: 36, fullWidth: 150 },
+  lg: { height: 44, fullWidth: 183 },
 };
 
 export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", ariaLabel = "AddaRoom Home", onClick }: BrandLogoProps) {
