@@ -158,11 +158,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .room-shell .room-canvas .grid > div { background: rgba(13,18,32,.72); }
 .room-shell .room-canvas video { filter: none; }
 .room-shell .room-canvas [class*="bg-[radial-gradient"] { background-color: var(--night); }
-.participant-grid-canvas { background: radial-gradient(circle at top,rgb(var(--brand-primary-rgb) / .035),transparent 38%),radial-gradient(circle at 80% 90%,rgb(var(--brand-secondary-rgb) / .025),transparent 40%),var(--night); }
-.participant-camera-placeholder { background: radial-gradient(circle at center,rgb(var(--brand-primary-rgb) / .08),transparent 55%),linear-gradient(160deg,var(--surface-3),var(--night)); }
+.participant-grid-canvas { background: var(--night); }
+.participant-camera-placeholder { background: var(--surface-2); }
 .room-shell [class*="text-brand"] { color: var(--cyan); }
 .room-shell [class*="border-brand"] { border-color: rgb(var(--brand-primary-rgb) / .3); }
-.room-shell [class*="shadow-brand"] { --tw-shadow-color: rgb(var(--brand-primary-rgb) / .18); }
 .room-shell [class*="ring-brand"] { --tw-ring-color: rgb(var(--brand-primary-rgb) / .35); }
 .room-shell .room-header [class*="text-brand"] { color: var(--cyan); }
 .room-shell .room-header [class*="bg-brand"] { background-color: rgb(var(--brand-primary-rgb) / .1); }

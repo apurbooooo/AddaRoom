@@ -78,7 +78,7 @@ export function RoomSidebarLeft({
                       )}
                     </span>
                     {p.role === "host" && (
-                      <span className="flex-shrink-0 px-1 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-brand/20 text-brand border border-brand/30">
+                      <span className="flex-shrink-0 text-[10px] font-semibold text-brand">
                         Host
                       </span>
                     )}

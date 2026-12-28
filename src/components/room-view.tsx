@@ -2410,7 +2410,7 @@ export function RoomView({
     return (
       <div className="relative min-h-[100dvh] overflow-hidden bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div className="pointer-events-none absolute -top-32 h-80 w-80 rounded-full bg-brand/10 blur-3xl" />
-        <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl shadow-brand/5">
+        <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl">
           <div className="relative grid h-14 w-14 place-items-center">
             <BrandMark size={52} pulse />
             <Loader2 className="absolute -bottom-1 -right-1 h-4 w-4 animate-spin text-brand" aria-hidden="true" />

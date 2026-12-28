@@ -219,7 +219,7 @@ export function AddMediaDialog({
           <button
             onClick={() => void handleAdd()}
             disabled={adding}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg shadow-brand/25 transition-all min-h-[44px] disabled:opacity-60 disabled:cursor-wait"
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-brand hover:bg-cyan-300 text-black font-bold text-sm shadow-lg transition-all min-h-[44px] disabled:opacity-60 disabled:cursor-wait"
           >
             <Plus className="w-4 h-4" /> {adding ? "Adding…" : "Add to Queue"}
           </button>

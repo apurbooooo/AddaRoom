@@ -68,18 +68,18 @@ const OverlayMessage = memo(function OverlayMessage({
         <AvatarPortrait
           avatarId={msg.avatar || msg.senderId}
           size={42}
-          className="shrink-0 border border-white/20 shadow-md"
+          className="shrink-0 border border-white/20"
         />
         {/* No: a static blur under an animating opacity
             forces a repaint every frame on mobile GPUs. The bubble
             backgrounds are already near-opaque, so the look is the same. */}
         <div
-          className={`flex min-w-0 flex-col px-4 py-2.5 rounded-xl shadow-lg border ${
+          className={`flex min-w-0 flex-col px-4 py-2.5 rounded-xl border ${
             onRight ? "rounded-tr-md" : "rounded-tl-md"
           } ${
             isMe
-              ? "bg-brand/15 border-brand/30 text-white"
-              : "bg-black/85 border-white/15 text-gray-100"
+              ? "bg-cyan-950 border-cyan-800 text-white"
+              : "bg-black border-white/15 text-gray-100"
           }`}
         >
           <span className="font-bold text-[13px] tracking-wide text-brand">

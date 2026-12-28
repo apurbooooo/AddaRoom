@@ -65,7 +65,7 @@ export function AvatarPicker({ selectedId, onSelect, className = "" }: AvatarPic
               onClick={() => handleSelect(avatar)}
               className={`group relative flex flex-col items-center gap-1 p-1.5 rounded-xl transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 isSelected
-                  ? "bg-brand/10 border-2 border-brand shadow-md shadow-brand/20 scale-105"
+                  ? "bg-brand/10 border-2 border-brand shadow-md scale-105"
                   : "bg-[#141414] border border-white/5 hover:border-white/20 hover:bg-[#1a1a1a]"
               }`}
             >
