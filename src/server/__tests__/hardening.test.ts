@@ -300,11 +300,32 @@ describe("media queue store hardening", () => {
 });
 
 describe("postgres TLS policy", () => {
-  it("requires TLS for remote hosts unless sslmode=disable", () => {
-    expect(postgresSslOption("postgres://u:p@db.example.com:5432/app")).toBe("require");
-    expect(postgresSslOption("postgres://u:p@db.example.com:5432/app?sslmode=disable")).toBeUndefined();
-    expect(postgresSslOption("postgres://u:p@localhost:5432/app")).toBeUndefined();
-    expect(postgresSslOption("postgres://u:p@127.0.0.1:5432/app")).toBeUndefined();
+  it("requires VERIFIED TLS for remote hosts; sslmode=disable is rejected", () => {
+    expect(postgresSslOption("postgres://u:p@db.example.com:5432/app", {}))
+      .toEqual({ rejectUnauthorized: true });
+    expect(postgresSslOption("postgres://u:p@db.example.com:5432/app?sslmode=require", {}))
+      .toEqual({ rejectUnauthorized: true });
+    expect(() =>
+      postgresSslOption("postgres://u:p@db.example.com:5432/app?sslmode=disable", {}),
+    ).toThrow(/sslmode=disable is not allowed/);
+  });
+
+  it("allows plaintext only for local/compose hosts", () => {
+    expect(postgresSslOption("postgres://u:p@localhost:5432/app", {})).toBeUndefined();
+    expect(postgresSslOption("postgres://u:p@127.0.0.1:5432/app", {})).toBeUndefined();
+    // docker-compose service name (private network, plain postgres image).
+    expect(postgresSslOption("postgres://u:p@postgres:5432/app", {})).toBeUndefined();
+    expect(postgresSslOption("postgres://u:p@localhost:5432/app?sslmode=disable", {}))
+      .toBeUndefined();
+    // Explicit TLS request on a local host is honoured (verified).
+    expect(postgresSslOption("postgres://u:p@localhost:5432/app?sslmode=verify-full", {}))
+      .toEqual({ rejectUnauthorized: true });
+  });
+
+  it("uses DATABASE_SSL_CA for providers with a private CA", () => {
+    const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+    expect(postgresSslOption("postgres://u:p@db.example.com/app", { DATABASE_SSL_CA: pem }))
+      .toEqual({ rejectUnauthorized: true, ca: pem.replace(/\\n/g, "\n") });
   });
 });
 

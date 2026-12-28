@@ -47,17 +47,28 @@ export async function POST(req: Request) {
     if (!created) throw new Error("Could not allocate a unique room code");
     const { room, hostParticipant } = created;
 
-    const livekitToken = await createLiveKitToken({
-      roomCode: room.roomCode,
-      participantId: hostParticipant.id,
-      participantName: hostParticipant.displayName,
-      isHost: true,
-      avatar: hostParticipant.avatar,
-      canScreenShare: hostParticipant.canScreenShare,
-      isMutedByHost: hostParticipant.isMutedByHost,
-      allowScreenShare: room.settings.allowScreenShare,
-      allowChat: room.settings.allowChat,
-    });
+    let livekitToken: string;
+    try {
+      livekitToken = await createLiveKitToken({
+        roomCode: room.roomCode,
+        participantId: hostParticipant.id,
+        participantName: hostParticipant.displayName,
+        isHost: true,
+        avatar: hostParticipant.avatar,
+        canScreenShare: hostParticipant.canScreenShare,
+        isMutedByHost: hostParticipant.isMutedByHost,
+        allowScreenShare: room.settings.allowScreenShare,
+        allowChat: room.settings.allowChat,
+      });
+    } catch (tokenErr) {
+      // Token creation failed after the room+host rows were committed:
+      // end the room instead of leaving an orphan that blocks its code and
+      // host display name until expiry.
+      await roomStore.endRoom(room.id, hostParticipant.id).catch((cleanupErr) => {
+        console.error("[API /rooms] orphan room cleanup failed:", cleanupErr);
+      });
+      throw tokenErr;
+    }
 
     return json({
       room: {

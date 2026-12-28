@@ -1,9 +1,9 @@
-import { roomStore, RoomEndedError } from "@/server/db";
+import { roomStore } from "@/server/db";
 import { setRoomPasswordSchema } from "@/lib/validations";
 import bcrypt from "bcryptjs";
 import {
-  json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
-  authenticateParticipant, validationError, internalError,
+  json, parseJsonBody, rateLimitGuard, resolveRoom,
+  authenticateParticipant, validationError, internalError, hostMutationError,
 } from "@/server/api-helpers";
 
 const BCRYPT_ROUNDS = 10;
@@ -48,13 +48,14 @@ export async function POST(
     try {
       if (trimmed) {
         const hash = await bcrypt.hash(trimmed, BCRYPT_ROUNDS);
-        await roomStore.setRoomPassword(room.id, hash);
+        await roomStore.setRoomPassword(room.id, hash, auth.participant.id);
         return json({ success: true, hasPassword: true });
       }
-      await roomStore.setRoomPassword(room.id, null);
+      await roomStore.setRoomPassword(room.id, null, auth.participant.id);
       return json({ success: true, hasPassword: false });
     } catch (err) {
-      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      const mapped = hostMutationError(err);
+      if (mapped) return mapped;
       throw err;
     }
   } catch (error) {
@@ -91,9 +92,10 @@ export async function DELETE(
     if ("response" in auth) return auth.response;
 
     try {
-      await roomStore.setRoomPassword(room.id, null);
+      await roomStore.setRoomPassword(room.id, null, auth.participant.id);
     } catch (err) {
-      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      const mapped = hostMutationError(err);
+      if (mapped) return mapped;
       throw err;
     }
     return json({ success: true, hasPassword: false });

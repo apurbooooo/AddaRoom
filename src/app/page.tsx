@@ -1,10 +1,20 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/brand-logo";
-import { CreateRoomModal } from "@/components/create-room-modal";
-import { QrScanner } from "@/components/qr-scanner";
+
+// Dialogs (and the QR decoder they pull in) load on demand instead of
+// inflating the landing bundle for every visitor.
+const CreateRoomModal = dynamic(
+  () => import("@/components/create-room-modal").then((m) => m.CreateRoomModal),
+  { ssr: false },
+);
+const QrScanner = dynamic(
+  () => import("@/components/qr-scanner").then((m) => m.QrScanner),
+  { ssr: false },
+);
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 import {
@@ -53,6 +63,19 @@ export default function LandingPage() {
   const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const codeModal = useModalDialog(isJoinCodeOpen, () => setIsJoinCodeOpen(false));
+
+  // PWA shortcut ("Create a room" -> /?create=1) opens the create
+  // dialog immediately; strip the param so refresh/back does not
+  // reopen it after the user closes it.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("create") === "1") {
+      setIsCreateOpen(true);
+      params.delete("create");
+      const query = params.toString();
+      window.history.replaceState(null, "", query ? `/?${query}` : "/");
+    }
+  }, []);
   const demoRef = useRef<HTMLDivElement>(null);
 
   const handleDemoPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {

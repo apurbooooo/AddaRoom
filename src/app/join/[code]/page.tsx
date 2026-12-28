@@ -7,7 +7,7 @@ import { JoinRoomCard } from "@/components/join-room-card";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { ClientSession, PublicRoomInfo } from "@/types";
 import { clearRoomSession, getRoomSession } from "@/lib/session-storage";
-import { Loader2, AlertCircle, History, UserPlus } from "lucide-react";
+import { Loader2, AlertCircle, History, RotateCcw, UserPlus } from "lucide-react";
 import { fetchWithTimeout, isFetchTimeoutError, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 
 function normalizeRoomInfo(data: unknown, code: string): PublicRoomInfo | null {
@@ -48,6 +48,10 @@ export default function JoinRoomPage({
   const [existingSession, setExistingSession] = useState<ClientSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Transient failures (network/timeout/5xx) get a Retry button;
+  // terminal ones (not found/ended/expired) do not.
+  const [errorRetryable, setErrorRetryable] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [fastEntry] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -57,6 +61,9 @@ export default function JoinRoomPage({
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setErrorRetryable(false);
     // Never auto-redirect into the room: a stored session may belong to
     // another tab/person on this browser. Offer an explicit choice instead.
     setExistingSession(getRoomSession(code));
@@ -76,12 +83,14 @@ export default function JoinRoomPage({
             setError("This Adda has expired.");
           } else {
             setError("Failed to load room details. Please try again.");
+            setErrorRetryable(true);
           }
           return;
         }
         const normalized = normalizeRoomInfo(data, code);
         if (!normalized) {
           setError("Failed to load room details. Please try again.");
+          setErrorRetryable(true);
           return;
         }
         setRoom(normalized);
@@ -92,6 +101,7 @@ export default function JoinRoomPage({
               ? REQUEST_TIMEOUT_MESSAGE
               : "Network error loading room. Check your connection and retry.",
           );
+          setErrorRetryable(true);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -102,7 +112,7 @@ export default function JoinRoomPage({
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, loadAttempt]);
 
   // QR scan / code entry with a saved session: go straight back in,
   // with a brief cancellable splash instead of the choice dialog.
@@ -139,12 +149,22 @@ export default function JoinRoomPage({
             </div>
             <h2 className="text-lg font-bold text-white mb-2">Room Unavailable</h2>
             <p className="text-xs text-gray-400 mb-6" role="alert">{error}</p>
-            <button
-              onClick={() => router.push("/")}
-              className="px-5 py-2.5 rounded-xl bg-brand hover:bg-cyan-300 text-black font-semibold text-xs"
-            >
-              Return Home
-            </button>
+            <div className="flex flex-wrap justify-center gap-2">
+              {errorRetryable && (
+                <button
+                  onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                  className="flex min-h-11 items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand hover:bg-cyan-300 text-black font-semibold text-xs"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Retry
+                </button>
+              )}
+              <button
+                onClick={() => router.push("/")}
+                className={`min-h-11 px-5 py-2.5 rounded-xl font-semibold text-xs ${errorRetryable ? "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200" : "bg-brand hover:bg-cyan-300 text-black"}`}
+              >
+                Return Home
+              </button>
+            </div>
           </div>
         ) : existingSession && fastEntry && !autoResumeCancelled ? (
           <div className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl" role="status">
@@ -154,7 +174,7 @@ export default function JoinRoomPage({
             </p>
             <button
               onClick={() => setAutoResumeCancelled(true)}
-              className="mt-4 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+              className="mt-4 min-h-11 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
             >
               Cancel
             </button>

@@ -193,10 +193,16 @@ describe("Room Lifecycle & Capacity Enforcement", () => {
   });
 
   it("limits repeated requests in the memory-store fallback", async () => {
-    expect(await store.consumeRateLimit("hashed-client", 2, 60_000)).toBe(true);
-    expect(await store.consumeRateLimit("hashed-client", 2, 60_000)).toBe(true);
-    expect(await store.consumeRateLimit("hashed-client", 2, 60_000)).toBe(false);
-    expect(await store.consumeRateLimit("another-client", 2, 60_000)).toBe(true);
+    expect((await store.consumeRateLimit("hashed-client", 2, 60_000)).allowed).toBe(true);
+    expect((await store.consumeRateLimit("hashed-client", 2, 60_000)).allowed).toBe(true);
+    const blocked = await store.consumeRateLimit("hashed-client", 2, 60_000);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
+    expect(blocked.retryAfterSeconds).toBeLessThanOrEqual(60);
+    expect((await store.consumeRateLimit("another-client", 2, 60_000)).allowed).toBe(true);
+    // Peek does not consume.
+    expect((await store.peekRateLimit("peek-client", 1, 60_000)).allowed).toBe(true);
+    expect((await store.peekRateLimit("peek-client", 1, 60_000)).allowed).toBe(true);
   });
 
   it("rejects joins and session resumes after room expiry", async () => {

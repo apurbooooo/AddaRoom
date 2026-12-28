@@ -1,5 +1,7 @@
 import { createHmac } from "node:crypto";
-import { roomStore } from "@/server/db";
+import { roomStore, type RateLimitResult } from "@/server/db";
+
+export type { RateLimitResult };
 
 const WINDOW_MS = 15 * 60 * 1000;
 
@@ -28,8 +30,23 @@ const LIMITS: Record<RateLimitEndpoint, number> = {
   "movie-stream": 300,
 };
 
-/** Per-room join/password attempt cap (distributed guessing defence). */
-export const ROOM_JOIN_ATTEMPT_LIMIT = 30;
+/**
+ * Join password-guessing caps (15-minute windows). Only FAILED password
+ * attempts count toward the per-room cap, and open (passwordless) rooms are
+ * not capped per-room at all: previously every join attempt counted, so an
+ * attacker could burn 30 attempts and lock legitimate guests out of a room
+ * for 15 minutes (and legitimate joins/retries burned the budget too).
+ * - Per room+IP: consumed up-front (atomic), so one address gets at most
+ *   ROOM_JOIN_IP_ATTEMPT_LIMIT password attempts per window and can only
+ *   lock out itself.
+ * - Per room (all IPs): peeked before bcrypt, incremented only on failure,
+ *   bounding distributed guessing. The cap is higher than the old 30
+ *   because successes no longer consume it; an attacker must still make
+ *   this many wrong guesses before legitimate password joins are paused,
+ *   and Retry-After then reflects the real remaining window.
+ */
+export const ROOM_JOIN_ATTEMPT_LIMIT = 60;
+export const ROOM_JOIN_IP_ATTEMPT_LIMIT = 10;
 
 function rateLimitSecret(): string {
   const secret = process.env.RATE_LIMIT_SECRET
@@ -73,19 +90,43 @@ function bucketKey(scope: string): string {
 export async function checkEndpointRateLimit(
   request: Request,
   endpoint: RateLimitEndpoint,
-): Promise<boolean> {
+): Promise<RateLimitResult> {
   const address = getClientIp(request);
   return roomStore.consumeRateLimit(bucketKey(`${endpoint}:${address}`), LIMITS[endpoint], WINDOW_MS);
 }
 
+function roomJoinFailureKey(roomCode: string): string {
+  return bucketKey(`room-join-failures:${roomCode.toLowerCase()}`);
+}
+
 /**
- * Per-room cap on join attempts (all IPs combined). Call after the room is
- * known to exist and before any bcrypt password verification, so password
- * guessing is slowed even from many addresses.
+ * Gate a password-join attempt BEFORE any bcrypt work. Call only when the
+ * room actually has a password. Checks the per-room failure cap (peek, no
+ * hit recorded for legitimate/successful joins) and consumes one slot of
+ * the caller's per-room+IP attempt budget.
  */
-export async function checkRoomJoinAttemptLimit(roomCode: string): Promise<boolean> {
+export async function checkRoomJoinAttemptLimit(
+  request: Request,
+  roomCode: string,
+): Promise<RateLimitResult> {
+  const failures = await roomStore.peekRateLimit(
+    roomJoinFailureKey(roomCode),
+    ROOM_JOIN_ATTEMPT_LIMIT,
+    WINDOW_MS,
+  );
+  if (!failures.allowed) return failures;
+  const address = getClientIp(request);
   return roomStore.consumeRateLimit(
-    bucketKey(`room-join:${roomCode.toLowerCase()}`),
+    bucketKey(`room-join-ip:${roomCode.toLowerCase()}:${address}`),
+    ROOM_JOIN_IP_ATTEMPT_LIMIT,
+    WINDOW_MS,
+  );
+}
+
+/** Record a failed password attempt against the per-room failure cap. */
+export async function recordRoomJoinFailure(roomCode: string): Promise<void> {
+  await roomStore.consumeRateLimit(
+    roomJoinFailureKey(roomCode),
     ROOM_JOIN_ATTEMPT_LIMIT,
     WINDOW_MS,
   );

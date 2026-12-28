@@ -63,7 +63,7 @@ CREATE INDEX IF NOT EXISTS "rate_limit_window_idx" ON "rate_limit_buckets"("wind
 CREATE TABLE IF NOT EXISTS "media_queue_items" (
   "id" varchar(64) PRIMARY KEY NOT NULL,
   "room_code" varchar(32) NOT NULL REFERENCES "rooms"("room_code") ON DELETE CASCADE,
-  "source_type" varchar(16) NOT NULL CHECK ("source_type" IN ('youtube', 'direct')),
+  "source_type" varchar(16) NOT NULL CHECK ("source_type" IN ('youtube', 'spotify', 'soundcloud', 'direct')),
   "source_url" varchar(2048) NOT NULL,
   "title" varchar(200) NOT NULL,
   "owner_participant_id" varchar(64) NOT NULL REFERENCES "participants"("id") ON DELETE CASCADE,
@@ -76,7 +76,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "media_queue_room_item_idx" ON "media_queue_it
 CREATE TABLE IF NOT EXISTS "media_playback_states" (
   "room_code" varchar(32) PRIMARY KEY NOT NULL REFERENCES "rooms"("room_code") ON DELETE CASCADE,
   "current_item_id" varchar(64) REFERENCES "media_queue_items"("id") ON DELETE SET NULL,
-  "playback_state" varchar(16) DEFAULT 'paused' NOT NULL,
+  "playback_state" varchar(16) DEFAULT 'paused' NOT NULL CHECK ("playback_state" IN ('playing', 'paused')),
   "position_seconds" double precision DEFAULT 0 NOT NULL,
   "playback_started_at" timestamptz,
   "playback_rate" double precision DEFAULT 1 NOT NULL,
@@ -112,6 +112,29 @@ DO $$ BEGIN
     ALTER TABLE "media_playback_states"
       ADD CONSTRAINT "media_playback_states_current_item_id_media_queue_items_id_fk"
       FOREIGN KEY ("current_item_id") REFERENCES "media_queue_items"("id") ON DELETE SET NULL;
+  END IF;
+END $$;
+
+-- For databases created with the old source_type CHECK (youtube/direct
+-- only, which rejected Spotify/SoundCloud inserts): replace it.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint
+      WHERE conname = 'media_queue_items_source_type_check'
+        AND pg_get_constraintdef(oid) NOT LIKE '%spotify%') THEN
+    ALTER TABLE "media_queue_items"
+      DROP CONSTRAINT "media_queue_items_source_type_check";
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+      WHERE conname = 'media_queue_items_source_type_check') THEN
+    ALTER TABLE "media_queue_items"
+      ADD CONSTRAINT "media_queue_items_source_type_check"
+      CHECK ("source_type" IN ('youtube', 'spotify', 'soundcloud', 'direct'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+      WHERE conname = 'media_playback_states_playback_state_check') THEN
+    ALTER TABLE "media_playback_states"
+      ADD CONSTRAINT "media_playback_states_playback_state_check"
+      CHECK ("playback_state" IN ('playing', 'paused'));
   END IF;
 END $$;
 

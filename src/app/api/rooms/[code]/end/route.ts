@@ -1,9 +1,9 @@
-import { roomStore, RoomEndedError } from "@/server/db";
+import { roomStore } from "@/server/db";
 import { sessionAuthSchema } from "@/lib/validations";
 import { closeLiveKitRoom, deleteMovieIngressBestEffort } from "@/server/livekit";
 import {
   json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
-  authenticateParticipant, validationError, internalError,
+  authenticateParticipant, validationError, internalError, hostMutationError,
 } from "@/server/api-helpers";
 
 export async function POST(
@@ -29,6 +29,17 @@ export async function POST(
     });
     if ("response" in auth) return auth.response;
 
+    // Re-verify host immediately before touching LiveKit (the DB end below
+    // re-checks again under the room-row lock): a host demoted/kicked after
+    // the route auth check must not be able to close the media room.
+    try {
+      await roomStore.assertRoomHost(room.id, auth.participant.id);
+    } catch (err) {
+      const mapped = hostMutationError(err);
+      if (mapped) return mapped;
+      throw err;
+    }
+
     // Close the LiveKit room FIRST and surface failure: previously the
     // error was swallowed, the DB said "ended", and a still-valid token
     // could recreate/join the LiveKit room. On failure the room stays
@@ -49,11 +60,10 @@ export async function POST(
     }
 
     try {
-      await roomStore.endRoom(room.id);
+      await roomStore.endRoom(room.id, auth.participant.id);
     } catch (err) {
-      if (err instanceof RoomEndedError) {
-        return apiError("ROOM_ENDED", "This room has already ended.", 410);
-      }
+      const mapped = hostMutationError(err);
+      if (mapped) return mapped;
       throw err;
     }
 

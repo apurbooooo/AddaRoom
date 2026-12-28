@@ -306,3 +306,67 @@ export function createSerialQueue(): {
     },
   };
 }
+
+/**
+ * Krisp counts as "requested" for capture constraints only while it can
+ * still actually run. After a failure / on an unsupported browser the
+ * mic must capture with browser noise suppression ON — capturing with
+ * NS off (because the preference is still saved) and no Krisp running
+ * leaves the mic with no cancellation at all while the UI claims
+ * "Browser noise cancellation on".
+ */
+export function effectiveKrispRequested(state: KrispState, requested: boolean): boolean {
+  return requested && state !== "failed" && state !== "unsupported";
+}
+
+export interface AudioContextLike {
+  state: string;
+  resume: () => Promise<void>;
+}
+
+/**
+ * Find every AudioContext reachable from a mic track / Krisp processor
+ * and resume the suspended ones. The Krisp worklet runs in the context
+ * LiveKit passes to processor.init() — the room/track context, NOT a
+ * context we create ourselves — so resuming only our own shared context
+ * (the old behaviour) left Krisp's graph suspended on iOS. The track's
+ * context is a runtime property (protected in the SDK types); probe it
+ * and the processor's known shapes defensively, dedupe, and never throw.
+ */
+export async function resumeReachableAudioContexts(
+  candidates: Array<unknown>,
+): Promise<number> {
+  const contexts = new Set<AudioContextLike>();
+  const consider = (value: unknown) => {
+    const ctx = value as AudioContextLike | null | undefined;
+    if (ctx && typeof ctx.resume === "function" && typeof ctx.state === "string") {
+      contexts.add(ctx);
+    }
+  };
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const obj = candidate as Record<string, unknown>;
+    consider(obj);
+    consider(obj.audioContext);
+    consider(obj.ctx);
+    consider(obj.context);
+    const sdk = obj.sdk as Record<string, unknown> | undefined;
+    if (sdk) {
+      consider(sdk.audioContext);
+      consider(sdk.ctx);
+      consider(sdk.context);
+    }
+    const localTrack = obj.localTrack as Record<string, unknown> | undefined;
+    if (localTrack) consider(localTrack.audioContext);
+  }
+  let resumed = 0;
+  for (const ctx of contexts) {
+    if (ctx.state === "suspended") {
+      try {
+        await ctx.resume();
+        resumed += 1;
+      } catch { /* best effort — init surfaces real errors */ }
+    }
+  }
+  return resumed;
+}

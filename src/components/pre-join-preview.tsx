@@ -5,6 +5,7 @@ import { Camera, CameraOff, Mic, MicOff, ChevronDown, AlertCircle, Loader2 } fro
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { DEFAULT_AVATAR_ID, getSavedAvatarId } from "@/lib/avatar-catalog";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
+import { micCaptureProcessing } from "@/lib/krisp";
 
 interface PreJoinPreviewProps {
   displayName: string;
@@ -159,11 +160,36 @@ export function PreJoinPreview({ displayName, roomTitle, onJoin, onCancel }: Pre
     const generation = ++generationRef.current.mic;
     setPending((p) => ({ ...p, mic: true }));
     try {
-      const audio = { noiseSuppression: true, echoCancellation: { exact: true }, autoGainControl: false, voiceIsolation: true };
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: false,
-        audio: deviceId ? { deviceId: { exact: deviceId }, ...audio } : audio,
-      });
+      // Same processing as in-room (browser NS on, AGC off, exact AEC).
+      const audio = micCaptureProcessing(true, false);
+      const capture = (id: string, exactAec: boolean) =>
+        navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: {
+            ...(id ? { deviceId: { exact: id } } : {}),
+            ...audio,
+            echoCancellation: exactAec ? { exact: true } : true,
+          },
+        });
+      let stream: MediaStream;
+      try {
+        stream = await capture(deviceId, true);
+      } catch (err: any) {
+        // Exact AEC unsupported on this device: retry with AEC as a
+        // strong preference instead of failing the mic test outright
+        // (the in-room path already falls back this way).
+        if (err?.name !== "OverconstrainedError") throw err;
+        try {
+          stream = await capture(deviceId, false);
+        } catch (retryErr: any) {
+          if (!deviceId || (retryErr?.name !== "OverconstrainedError" && retryErr?.name !== "NotFoundError")) {
+            throw retryErr;
+          }
+          stream = await capture("", false);
+          setSelectedMic("");
+          persistPrefs({ micId: undefined });
+        }
+      }
       if (generation !== generationRef.current.mic) {
         stream.getTracks().forEach((t) => t.stop());
         return;

@@ -1,13 +1,15 @@
-import { roomStore, RoomEndedError } from "@/server/db";
+import { roomStore } from "@/server/db";
 import { moderateRoomSchema } from "@/lib/validations";
 import {
   createLiveKitToken, revokeLiveKitParticipant, notifyLiveKitParticipantKicked,
   notifyLiveKitHostTransferred, setLiveKitParticipantHostPermissions,
+  deleteMovieIngressBestEffort, waitForTokenRevocationSecond,
 } from "@/server/livekit";
 import { getClientLiveKitUrl } from "@/lib/livekit-url";
 import {
   json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
   authenticateParticipant, serializeParticipant, validationError, internalError,
+  hostMutationError,
 } from "@/server/api-helpers";
 
 export async function POST(
@@ -51,13 +53,21 @@ export async function POST(
     };
 
     if (action === "kick") {
+      // DB session revocation FIRST (with the host re-verified inside the
+      // transaction) and unconditionally: previously a LiveKit failure
+      // left the kicked participant's session fully valid, and notifying
+      // before the DB kick let a just-demoted host grief with fake kicks.
+      try {
+        await roomStore.kickParticipant(targetParticipantId, host.id);
+      } catch (err) {
+        const mapped = hostMutationError(err);
+        if (mapped) return mapped;
+        throw err;
+      }
       await notifyLiveKitParticipantKicked(room.roomCode, targetParticipantId);
-      // DB session revocation FIRST and unconditionally: previously a
-      // LiveKit failure left the kicked participant's session fully valid.
-      await roomStore.kickParticipant(targetParticipantId);
       let livekitRevoked = true;
       try {
-        await revokeLiveKitParticipant(room.roomCode, targetParticipantId);
+        livekitRevoked = (await revokeLiveKitParticipant(room.roomCode, targetParticipantId)) !== null;
       } catch (err) {
         livekitRevoked = false;
         console.error("[API /moderate] LiveKit kick revoke failed:", err instanceof Error ? err.message : err);
@@ -75,9 +85,10 @@ export async function POST(
         updated = await roomStore.updateParticipantPermissions(targetParticipantId, {
           isMutedByHost: nextMuted,
           canScreenShare: nextScreenShare,
-        });
+        }, host.id);
       } catch (err) {
-        if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+        const mapped = hostMutationError(err);
+        if (mapped) return mapped;
         throw err;
       }
       let liveApplied = false;
@@ -104,11 +115,17 @@ export async function POST(
 
     if (action === "transfer_host") {
       try {
-        await roomStore.transferHost(room.id, targetParticipantId);
+        await roomStore.transferHost(room.id, targetParticipantId, host.id);
       } catch (err) {
-        if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+        const mapped = hostMutationError(err);
+        if (mapped) return mapped;
         throw err;
       }
+
+      // The movie-stream key was issued to the old host: revoke the ingress
+      // so they cannot keep pushing RTMP after demotion. The new host can
+      // create a fresh stream (new key) from the movie dialog.
+      await deleteMovieIngressBestEffort(room.roomCode);
 
       // Refresh live permissions + isHost metadata for BOTH parties.
       // LiveKit ParticipantPermission has no roomAdmin field, so admin
@@ -129,6 +146,22 @@ export async function POST(
       }
       await notifyLiveKitHostTransferred(room.roomCode, targetParticipantId);
 
+      // Revoke the old host's roomAdmin token: updating live permissions
+      // cannot remove roomAdmin from an already-issued JWT, so disconnect
+      // + revoke (best effort) and hand back a fresh member token. The
+      // old host's client must reconnect with it (requiresReconnect).
+      let oldHostTokenRevoked = false;
+      let revokeTokenTs: number | null = null;
+      try {
+        revokeTokenTs = await revokeLiveKitParticipant(room.roomCode, host.id);
+        oldHostTokenRevoked = revokeTokenTs !== null;
+      } catch (err) {
+        console.error("[API /moderate] old-host token revoke failed:", err instanceof Error ? err.message : err);
+      }
+      // A replacement token minted in the revocation second would itself
+      // be revoked; wait for that second to pass first (<=1s).
+      await waitForTokenRevocationSecond(revokeTokenTs);
+
       const livekitToken = await createLiveKitToken({
         roomCode: room.roomCode,
         participantId: host.id,
@@ -148,6 +181,10 @@ export async function POST(
         livekitToken,
         livekitUrl: getClientLiveKitUrl(),
         newHostMustRefreshToken: true,
+        // Old host was disconnected to revoke their roomAdmin token and
+        // must reconnect with livekitToken above.
+        oldHostTokenRevoked,
+        requiresReconnect: oldHostTokenRevoked,
       });
     }
 

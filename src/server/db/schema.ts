@@ -1,4 +1,5 @@
-import { pgTable, varchar, integer, timestamp, boolean, jsonb, index, uniqueIndex, doublePrecision } from "drizzle-orm/pg-core";
+import { pgTable, varchar, integer, timestamp, boolean, jsonb, index, uniqueIndex, doublePrecision, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const rooms = pgTable("rooms", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -74,7 +75,11 @@ export const mediaQueueItems = pgTable("media_queue_items", {
   position: integer("position").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index("media_queue_room_position_idx").on(table.roomCode, table.position), uniqueIndex("media_queue_room_item_idx").on(table.roomCode, table.id)]);
+}, (table) => [
+  index("media_queue_room_position_idx").on(table.roomCode, table.position),
+  uniqueIndex("media_queue_room_item_idx").on(table.roomCode, table.id),
+  check("media_queue_items_source_type_check", sql`${table.sourceType} IN ('youtube', 'spotify', 'soundcloud', 'direct')`),
+]);
 
 export const mediaPlaybackStates = pgTable("media_playback_states", {
   roomCode: varchar("room_code", { length: 32 }).primaryKey().references(() => rooms.roomCode, { onDelete: "cascade" }),
@@ -86,4 +91,7 @@ export const mediaPlaybackStates = pgTable("media_playback_states", {
   version: integer("version").notNull().default(0),
   updatedBy: varchar("updated_by", { length: 64 }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [index("media_playback_current_idx").on(table.currentItemId)]);
+}, (table) => [
+  index("media_playback_current_idx").on(table.currentItemId),
+  check("media_playback_states_playback_state_check", sql`${table.playbackState} IN ('playing', 'paused')`),
+]);

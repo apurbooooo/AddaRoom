@@ -5,6 +5,7 @@ import {
   VOICE_DUCK_HANGOVER_MS,
   clampZoomScale,
   duckTargetVolume,
+  isDuckingSpeaker,
   isZoomedIn,
   pruneZoomers,
   rampVolume,
@@ -128,5 +129,15 @@ describe("stage zoom geometry", () => {
     expect(zoomed.x).toBe(-100); // focal content point stays put
     expect(zoomAtPoint(zoomed, 1, 100, 0, bounds)).toEqual({ scale: 1, x: 0, y: 0 });
     expect(zoomAtPoint(zoomed, 99, 0, 0, bounds).scale).toBe(4);
+  });
+});
+
+describe("isDuckingSpeaker (movie/share/self never duck)", () => {
+  it("only a remote human with a live mic ducks", () => {
+    expect(isDuckingSpeaker({ isLocal: false, isMovie: false, micLive: true })).toBe(true);
+    expect(isDuckingSpeaker({ isLocal: true, isMovie: false, micLive: true })).toBe(false);
+    expect(isDuckingSpeaker({ isLocal: false, isMovie: true, micLive: true })).toBe(false);
+    // Share-audio-only "speaker": no live mic publication.
+    expect(isDuckingSpeaker({ isLocal: false, isMovie: false, micLive: false })).toBe(false);
   });
 });

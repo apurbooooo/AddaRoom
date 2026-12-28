@@ -10,9 +10,12 @@ interface InviteModalProps {
   onClose: () => void;
   roomCode: string;
   roomTitle: string;
+  /** When known, warn that invitees still cannot get in / need the password. */
+  isLocked?: boolean;
+  hasPassword?: boolean;
 }
 
-export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModalProps) {
+export function InviteModal({ isOpen, onClose, roomCode, roomTitle, isLocked, hasPassword }: InviteModalProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -27,6 +30,8 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
 
   useEffect(() => {
     if (isOpen && inviteUrl) {
+      setQrDataUrl("");
+      setQrError(false);
       QRCode.toDataURL(inviteUrl, {
         width: 240,
         margin: 2,
@@ -96,9 +101,17 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           </div>
         </div>
 
+        {(isLocked || hasPassword) && (
+          <p role="alert" className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            {isLocked
+              ? "This room is locked — people you invite cannot join until you unlock it in Host Controls."
+              : "This room is password-protected — share the password with your invitees separately; the link alone will not let them in."}
+          </p>
+        )}
+
         <div className="my-5 p-3 rounded-xl bg-slate-950/60 border border-slate-800">
           <p className="text-xs font-medium text-slate-400 mb-1">Room Title</p>
-          <p className="text-sm font-semibold text-white">{roomTitle}</p>
+          <p className="text-sm font-semibold text-white break-words">{roomTitle}</p>
         </div>
 
         {/* QR Code */}
@@ -107,14 +120,24 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
             QR code could not be generated — share the room code or link below instead.
           </p>
         )}
-        {qrDataUrl && (
+        {!qrError && (
           <div className="flex flex-col items-center justify-center p-4 rounded-xl bg-slate-950/40 border border-slate-800/60 mb-5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={qrDataUrl}
-              alt={`QR code linking to join room ${roomCode}`}
-              className="w-40 h-40 rounded-lg shadow-inner bg-white p-1"
-            />
+            {qrDataUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={qrDataUrl}
+                alt={`QR code linking to join room ${roomCode}`}
+                className="w-40 h-40 rounded-lg shadow-inner bg-white p-1"
+              />
+            ) : (
+              <div
+                role="status"
+                aria-label="Generating QR code"
+                className="grid w-40 h-40 place-items-center rounded-lg bg-white/5 p-1 text-slate-400"
+              >
+                <QrCode className="w-8 h-8 animate-pulse" aria-hidden="true" />
+              </div>
+            )}
             <p className="mt-2 text-[11px] text-slate-400 flex items-center gap-1">
               <QrCode className="w-3.5 h-3.5" /> Scan with mobile phone to join instantly
             </p>
@@ -126,13 +149,13 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           <span id="invite-room-code-label" className="block text-xs font-medium text-slate-300 mb-1.5">
             Room Code
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div aria-labelledby="invite-room-code-label" className="flex-1 min-w-0 break-all px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 font-mono text-sm tracking-widest text-violet-300 font-bold">
               {roomCode}
             </div>
             <button
               onClick={handleCopyCode}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/60 transition-colors"
+              className="flex min-h-11 shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/60 transition-colors"
             >
               {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
               {copiedCode ? "Copied" : "Copy"}
@@ -145,18 +168,18 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
           <label htmlFor="invite-direct-link" className="block text-xs font-medium text-slate-300 mb-1.5">
             Direct Link
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               id="invite-direct-link"
-              data-autofocus
+              data-autofocus="desktop"
               type="text"
               readOnly
               value={inviteUrl}
-              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none select-all"
+              className="min-h-11 flex-1 basis-44 min-w-0 truncate px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none select-all"
             />
             <button
               onClick={handleCopyLink}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-violet-600 hover:bg-violet-500 text-white transition-colors"
+              className="flex min-h-11 shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-violet-600 hover:bg-violet-500 text-white transition-colors"
             >
               {copiedLink ? <Check className="w-4 h-4 text-white" /> : <Copy className="w-4 h-4" />}
               {copiedLink ? "Copied Link" : "Copy Link"}
@@ -168,7 +191,7 @@ export function InviteModal({ isOpen, onClose, roomCode, roomTitle }: InviteModa
         {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
           <button
             onClick={handleNativeShare}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold transition-colors border border-slate-700"
+            className="w-full flex min-h-11 items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold transition-colors border border-slate-700"
           >
             <Share2 className="w-4 h-4" /> Share via Phone App
           </button>

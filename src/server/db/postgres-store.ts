@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { eq, and, isNull, lt, lte, gt, ne, inArray, sql, asc } from "drizzle-orm";
+import { eq, and, isNull, lt, lte, ne, inArray, sql, asc } from "drizzle-orm";
 import { rooms, participants, roomSessions, rateLimitBuckets } from "./schema";
 import {
   IRoomStore,
@@ -14,9 +14,13 @@ import {
   RoomPasswordError,
   RoomCodeCollisionError,
   DuplicateDisplayNameError,
+  UnauthorizedHostError,
+  LAST_SEEN_WRITE_THROTTLE_MS,
   normalizeDisplayName,
   verifyPasswordAgainstHash,
+  type RateLimitResult,
 } from "./room-store";
+import { postgresConnectionUrl } from "./postgres-url";
 import { RoomModel, ParticipantModel, RoomCapacity, RoomStatus } from "@/types";
 import { generateSecureId, hashSessionSecret, verifySessionSecret } from "@/lib/crypto";
 import { DEFAULT_AVATAR_ID } from "@/lib/avatar-catalog";
@@ -37,7 +41,7 @@ export class PostgresRoomStore implements IRoomStore {
   private ensureSchemaPromise: Promise<void> | null = null;
 
   constructor(databaseUrl: string) {
-    this.client = postgres(databaseUrl, postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 10));
+    this.client = postgres(postgresConnectionUrl(databaseUrl), postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 10));
     this.db = drizzle(this.client, { schema: { rooms, participants, roomSessions, rateLimitBuckets } });
   }
 
@@ -119,6 +123,22 @@ export class PostgresRoomStore implements IRoomStore {
             CREATE INDEX IF NOT EXISTS "participants_room_active_idx" ON "participants" ("room_id", "left_at");
             CREATE INDEX IF NOT EXISTS "sessions_participant_idx" ON "room_sessions" ("participant_id");
             CREATE INDEX IF NOT EXISTS "rate_limit_window_idx" ON "rate_limit_buckets" ("window_started_at");
+            -- RLS with no policies denies anon/authenticated (PostgREST)
+            -- access; the app connects as owner/service role and bypasses it.
+            -- Runtime-created tables must match the migration (0004/0005),
+            -- otherwise a fresh project silently lacks this protection.
+            ALTER TABLE "rooms" ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE "participants" ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE "room_sessions" ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE "rate_limit_buckets" ENABLE ROW LEVEL SECURITY;
+            DO $$ BEGIN
+              IF to_regclass('public.media_queue_items') IS NOT NULL THEN
+                EXECUTE 'ALTER TABLE "media_queue_items" ENABLE ROW LEVEL SECURITY';
+              END IF;
+              IF to_regclass('public.media_playback_states') IS NOT NULL THEN
+                EXECUTE 'ALTER TABLE "media_playback_states" ENABLE ROW LEVEL SECURITY';
+              END IF;
+            END $$;
           `);
         } catch (err) {
           // DDL may be denied on an already-migrated database. Only proceed
@@ -138,7 +158,7 @@ export class PostgresRoomStore implements IRoomStore {
     return this.ensureSchemaPromise;
   }
 
-  async consumeRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  async consumeRateLimit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
     await this.ensureSchema();
     const now = new Date();
     const windowExpiry = new Date(now.getTime() - windowMs);
@@ -158,9 +178,75 @@ export class PostgresRoomStore implements IRoomStore {
         windowStartedAt: sql`case when ${rateLimitBuckets.windowStartedAt} <= ${windowExpiryIso}::timestamptz then ${nowIso}::timestamptz else ${rateLimitBuckets.windowStartedAt} end`,
         hitCount: sql`case when ${rateLimitBuckets.windowStartedAt} <= ${windowExpiryIso}::timestamptz then 1 else ${rateLimitBuckets.hitCount} + 1 end`,
       },
-    }).returning({ hitCount: rateLimitBuckets.hitCount });
+    }).returning({
+      hitCount: rateLimitBuckets.hitCount,
+      windowStartedAt: rateLimitBuckets.windowStartedAt,
+    });
 
-    return (bucket?.hitCount ?? 1) <= limit;
+    const allowed = (bucket?.hitCount ?? 1) <= limit;
+    return {
+      allowed,
+      retryAfterSeconds: allowed || !bucket
+        ? 0
+        : Math.max(1, Math.ceil((bucket.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
+    };
+  }
+
+  async peekRateLimit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
+    await this.ensureSchema();
+    const now = new Date();
+    const [bucket] = await this.db
+      .select()
+      .from(rateLimitBuckets)
+      .where(eq(rateLimitBuckets.key, key))
+      .limit(1);
+    if (!bucket || now.getTime() - bucket.windowStartedAt.getTime() >= windowMs) {
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    const allowed = bucket.hitCount < limit;
+    return {
+      allowed,
+      retryAfterSeconds: allowed
+        ? 0
+        : Math.max(1, Math.ceil((bucket.windowStartedAt.getTime() + windowMs - now.getTime()) / 1000)),
+    };
+  }
+
+  /**
+   * Host re-check INSIDE a transaction that already locked the room row:
+   * the actor must still be the room's host and an active participant.
+   * This closes the TOCTOU window between route-level auth and mutation.
+   */
+  private async assertActorIsHostTx(
+    tx: { select: (...args: never[]) => never },
+    room: { id: string; hostParticipantId: string | null },
+    actorParticipantId?: string,
+  ): Promise<void> {
+    if (!actorParticipantId) return;
+    if (room.hostParticipantId !== actorParticipantId) {
+      throw new UnauthorizedHostError();
+    }
+    const [actor] = await (tx as unknown as typeof this.db)
+      .select({ id: participants.id, role: participants.role })
+      .from(participants)
+      .where(and(
+        eq(participants.id, actorParticipantId),
+        eq(participants.roomId, room.id),
+        isNull(participants.leftAt),
+      ))
+      .limit(1);
+    if (!actor || actor.role !== "host") throw new UnauthorizedHostError();
+  }
+
+  async assertRoomHost(roomId: string, actorParticipantId: string): Promise<void> {
+    await this.ensureSchema();
+    await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
+      const [room] = await tx.select().from(rooms)
+        .where(eq(rooms.id, roomId)).for("update");
+      if (!room) throw new Error("Room not found");
+      await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
+    });
   }
 
   async createRoom(input: CreateRoomInput): Promise<{ room: RoomModel; hostParticipant: ParticipantModel }> {
@@ -255,13 +341,34 @@ export class PostgresRoomStore implements IRoomStore {
 
   async joinRoom(roomId: string, input: JoinRoomInput): Promise<JoinRoomResult> {
     await this.ensureSchema();
-    // Media tables are created by the queue store/migration; they may not
-    // exist yet on a fresh database.
-    const [mediaTables] = await this.client`
-      SELECT to_regclass('public.media_queue_items') IS NOT NULL AS items,
-             to_regclass('public.media_playback_states') IS NOT NULL AS playback`;
-    const hasQueue = Boolean(mediaTables?.items);
-    const hasPlayback = Boolean(mediaTables?.playback);
+    // Advisory pre-checks + bcrypt OUTSIDE the transaction: bcrypt is slow
+    // (~100ms+) and previously ran while holding the room-row lock,
+    // serialising every join/host action behind it. The transaction below
+    // re-validates everything under the lock, including that the password
+    // hash did not change while bcrypt ran.
+    const [preRoom] = await this.db.select().from(rooms)
+      .where(eq(rooms.id, roomId)).limit(1);
+    if (!preRoom) throw new Error("Room not found");
+    if (preRoom.status === "ended") throw new RoomEndedError();
+    if (preRoom.expiresAt.getTime() <= Date.now()) throw new RoomEndedError("Room has expired");
+    if (preRoom.status === "locked") throw new RoomLockedError();
+    const preActive = await this.db
+      .select({ displayName: participants.displayName })
+      .from(participants)
+      .where(and(eq(participants.roomId, roomId), isNull(participants.leftAt)));
+    if (preActive.length >= preRoom.capacity) {
+      throw new RoomFullError(`Room has reached maximum capacity of ${preRoom.capacity}`);
+    }
+    if (preActive.some((p) => normalizeDisplayName(p.displayName) === normalizeDisplayName(input.displayName))) {
+      throw new DuplicateDisplayNameError();
+    }
+    const preHash = preRoom.roomPasswordHash;
+    if (preHash) {
+      const trimmed = input.password?.trim();
+      if (!trimmed) throw new RoomPasswordError("PASSWORD_REQUIRED");
+      const ok = await bcrypt.compare(trimmed, preHash);
+      if (!ok) throw new RoomPasswordError("WRONG_PASSWORD");
+    }
     return await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId)).for("update");
@@ -283,13 +390,14 @@ export class PostgresRoomStore implements IRoomStore {
         throw new DuplicateDisplayNameError();
       }
 
-      // Password re-validated inside the transaction against the locked row,
-      // after locked/full/duplicate checks (no bcrypt cost for those).
-      if (room.roomPasswordHash) {
+      // Password was verified against preHash before the transaction. If
+      // the hash changed under us, the verification no longer applies:
+      // a removed password lets the join proceed; a new/changed password
+      // requires a fresh attempt (never join on a stale verification).
+      if (room.roomPasswordHash && room.roomPasswordHash !== preHash) {
         const trimmed = input.password?.trim();
         if (!trimmed) throw new RoomPasswordError("PASSWORD_REQUIRED");
-        const ok = await bcrypt.compare(trimmed, room.roomPasswordHash);
-        if (!ok) throw new RoomPasswordError("WRONG_PASSWORD");
+        throw new RoomPasswordError("WRONG_PASSWORD");
       }
 
       const participantId = generateSecureId("part");
@@ -334,9 +442,19 @@ export class PostgresRoomStore implements IRoomStore {
     if (!verifySessionSecret(sessionSecret, row.sessionSecretHash)) return null;
 
     const now = new Date();
-    await this.db.update(participants).set({ lastSeenAt: now })
-      .where(and(eq(participants.id, participantId), isNull(participants.leftAt)));
-    return this.mapParticipant({ ...row, lastSeenAt: now });
+    // Throttle: session verification runs on every authenticated poll, so
+    // only write lastSeenAt when it is stale (conditional update also makes
+    // concurrent verifies collapse to at most one write per interval).
+    if (now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_WRITE_THROTTLE_MS) {
+      await this.db.update(participants).set({ lastSeenAt: now })
+        .where(and(
+          eq(participants.id, participantId),
+          isNull(participants.leftAt),
+          lt(participants.lastSeenAt, new Date(now.getTime() - LAST_SEEN_WRITE_THROTTLE_MS)),
+        ));
+      return this.mapParticipant({ ...row, lastSeenAt: now });
+    }
+    return this.mapParticipant(row);
   }
 
   async leaveRoom(participantId: string): Promise<LeaveRoomResult> {
@@ -346,7 +464,7 @@ export class PostgresRoomStore implements IRoomStore {
       .from(participants)
       .where(eq(participants.id, participantId))
       .limit(1);
-    if (!participant) return { roomId: null, roomCode: null, promotedParticipantId: null };
+    if (!participant) return { roomId: null, roomCode: null, promotedParticipantId: null, wasHost: false };
 
     return await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
@@ -359,6 +477,7 @@ export class PostgresRoomStore implements IRoomStore {
         .returning({ id: participants.id });
 
       let promotedParticipantId: string | null = null;
+      const wasHost = Boolean(left && room && room.hostParticipantId === participantId);
       // Host leaving promotes the oldest remaining participant — including
       // in locked rooms (production previously orphaned the room entirely).
       if (
@@ -389,63 +508,73 @@ export class PostgresRoomStore implements IRoomStore {
         roomId: participant.roomId,
         roomCode: room?.roomCode ?? null,
         promotedParticipantId,
+        wasHost,
       };
     });
   }
 
-  async endRoom(roomId: string): Promise<void> {
+  async endRoom(roomId: string, actorParticipantId?: string): Promise<void> {
     const now = new Date();
     await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
+      const [room] = await tx.select().from(rooms)
+        .where(eq(rooms.id, roomId)).for("update");
+      if (!room) throw new Error("Room not found");
+      await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
       // Guarded transition: ending an already-ended room is an error, and
       // no other path may flip an ended room back (see updateRoomLock).
-      const [updated] = await tx.update(rooms).set({ status: "ended" })
-        .where(and(eq(rooms.id, roomId), ne(rooms.status, "ended")))
-        .returning({ id: rooms.id });
-      if (!updated) {
-        const [existing] = await tx.select({ id: rooms.id }).from(rooms)
-          .where(eq(rooms.id, roomId)).limit(1);
-        if (!existing) throw new Error("Room not found");
-        throw new RoomEndedError();
-      }
+      if (room.status === "ended") throw new RoomEndedError();
+      await tx.update(rooms).set({ status: "ended" })
+        .where(and(eq(rooms.id, roomId), ne(rooms.status, "ended")));
       await tx.update(participants).set({ leftAt: now })
         .where(and(eq(participants.roomId, roomId), isNull(participants.leftAt)));
     });
   }
 
-  /** Update a room only while it is mutable (not ended, not expired). */
+  /**
+   * Update a room only while it is mutable (not ended, not expired), with
+   * the acting host re-verified under the room-row lock (TOCTOU guard).
+   */
   private async updateMutableRoom(
     roomId: string,
     set: Partial<typeof rooms.$inferInsert>,
+    actorParticipantId?: string,
   ): Promise<RoomModel> {
-    const [updated] = await this.db.update(rooms).set(set)
-      .where(and(
-        eq(rooms.id, roomId),
-        ne(rooms.status, "ended"),
-        gt(rooms.expiresAt, new Date()),
-      ))
-      .returning();
-    if (updated) return this.mapRoom(updated);
-    const existing = await this.getRoomById(roomId);
-    if (!existing) throw new Error("Room not found");
-    throw new RoomEndedError(
-      existing.expiresAt.getTime() <= Date.now() ? "Room has expired" : "Room has ended",
-    );
+    return await this.db.transaction(async (tx) => {
+      await this.applyTransactionTimeouts(tx);
+      const [room] = await tx.select().from(rooms)
+        .where(eq(rooms.id, roomId)).for("update");
+      if (!room) throw new Error("Room not found");
+      await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
+      if (room.status === "ended" || room.expiresAt.getTime() <= Date.now()) {
+        throw new RoomEndedError(
+          room.expiresAt.getTime() <= Date.now() ? "Room has expired" : "Room has ended",
+        );
+      }
+      const [updated] = await tx.update(rooms).set(set)
+        .where(eq(rooms.id, roomId))
+        .returning();
+      return this.mapRoom(updated);
+    });
   }
 
-  async updateRoomLock(roomId: string, locked: boolean): Promise<RoomModel> {
-    return this.updateMutableRoom(roomId, { status: locked ? "locked" : "active" });
+  async updateRoomLock(roomId: string, locked: boolean, actorParticipantId?: string): Promise<RoomModel> {
+    return this.updateMutableRoom(roomId, { status: locked ? "locked" : "active" }, actorParticipantId);
   }
 
-  async updateRoomTitle(roomId: string, title: string): Promise<RoomModel> {
-    return this.updateMutableRoom(roomId, { title: title.trim() });
+  async updateRoomTitle(roomId: string, title: string, actorParticipantId?: string): Promise<RoomModel> {
+    return this.updateMutableRoom(roomId, { title: title.trim() }, actorParticipantId);
   }
 
-  async transferHost(roomId: string, newHostParticipantId: string): Promise<void> {
+  async transferHost(roomId: string, newHostParticipantId: string, actorParticipantId?: string): Promise<void> {
     await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId)).for("update");
       if (!room) throw new Error("Room not found");
+      await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
+      if (actorParticipantId && actorParticipantId === newHostParticipantId) {
+        throw new UnauthorizedHostError("Host cannot transfer to themselves");
+      }
       if (room.status === "ended" || room.expiresAt.getTime() <= Date.now()) {
         throw new RoomEndedError();
       }
@@ -469,19 +598,27 @@ export class PostgresRoomStore implements IRoomStore {
     });
   }
 
-  async kickParticipant(participantId: string): Promise<void> {
+  async kickParticipant(participantId: string, actorParticipantId?: string): Promise<void> {
     const [participant] = await this.db
       .select({ roomId: participants.roomId })
       .from(participants)
       .where(eq(participants.id, participantId))
       .limit(1);
-    if (!participant) return;
+    if (!participant) {
+      if (actorParticipantId) throw new Error("Participant not found");
+      return;
+    }
     // Lock the room row so kick cannot interleave with transfer/leave
     // promotion and leave hostParticipantId pointing at a kicked user.
     await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
-      await tx.select({ id: rooms.id }).from(rooms)
+      const [room] = await tx.select().from(rooms)
         .where(eq(rooms.id, participant.roomId)).for("update");
+      if (!room) throw new Error("Room not found");
+      await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
+      if (actorParticipantId && actorParticipantId === participantId) {
+        throw new UnauthorizedHostError("Host cannot kick themselves");
+      }
       await tx.update(participants)
         .set({ leftAt: new Date(), role: "member" })
         .where(and(eq(participants.id, participantId), isNull(participants.leftAt)));
@@ -490,7 +627,8 @@ export class PostgresRoomStore implements IRoomStore {
 
   async updateParticipantPermissions(
     participantId: string,
-    permissions: { canScreenShare?: boolean; isMutedByHost?: boolean }
+    permissions: { canScreenShare?: boolean; isMutedByHost?: boolean },
+    actorParticipantId?: string
   ): Promise<ParticipantModel> {
     const updateData: Partial<typeof participants.$inferInsert> = {};
     if (typeof permissions.canScreenShare === "boolean") {
@@ -507,8 +645,9 @@ export class PostgresRoomStore implements IRoomStore {
         .where(and(eq(participants.id, participantId), isNull(participants.leftAt)))
         .limit(1);
       if (!participant) throw new Error("Participant not found");
-      const [room] = await tx.select({ status: rooms.status, expiresAt: rooms.expiresAt })
-        .from(rooms).where(eq(rooms.id, participant.roomId)).limit(1);
+      const [room] = await tx.select()
+        .from(rooms).where(eq(rooms.id, participant.roomId)).for("update");
+      if (room) await this.assertActorIsHostTx(tx as never, room, actorParticipantId);
       if (!room || room.status === "ended" || room.expiresAt.getTime() <= Date.now()) {
         throw new RoomEndedError();
       }
@@ -520,8 +659,8 @@ export class PostgresRoomStore implements IRoomStore {
     });
   }
 
-  async setRoomPassword(roomId: string, passwordHash: string | null): Promise<void> {
-    await this.updateMutableRoom(roomId, { roomPasswordHash: passwordHash });
+  async setRoomPassword(roomId: string, passwordHash: string | null, actorParticipantId?: string): Promise<void> {
+    await this.updateMutableRoom(roomId, { roomPasswordHash: passwordHash }, actorParticipantId);
   }
 
   async verifyRoomPassword(roomId: string, password: string | undefined): Promise<boolean> {
@@ -545,9 +684,13 @@ export class PostgresRoomStore implements IRoomStore {
     const hasPlayback = Boolean(mediaTables?.playback);
     return await this.db.transaction(async (tx) => {
       await this.applyTransactionTimeouts(tx);
+      // Bounded batch: one purge must not become an unbounded transaction
+      // (the opportunistic purge runs again on later room creations).
       const expired = await tx.select({ id: rooms.id, roomCode: rooms.roomCode })
         .from(rooms)
-        .where(lte(rooms.expiresAt, now));
+        .where(lte(rooms.expiresAt, now))
+        .orderBy(asc(rooms.expiresAt))
+        .limit(100);
       const codes = expired.map((r) => r.roomCode);
       if (codes.length > 0) {
         // Media queue tables are keyed by room_code. Delete explicitly so
@@ -558,10 +701,15 @@ export class PostgresRoomStore implements IRoomStore {
         await tx.delete(rooms).where(inArray(rooms.id, expired.map((r) => r.id)));
       }
       // Orphaned queue rows (rooms deleted before FKs existed / code reuse).
-      if (hasQueue) await tx.execute(sql`DELETE FROM media_queue_items WHERE room_code NOT IN (SELECT room_code FROM rooms)`);
-      if (hasPlayback) await tx.execute(sql`DELETE FROM media_playback_states WHERE room_code NOT IN (SELECT room_code FROM rooms)`);
-      await tx.delete(rateLimitBuckets)
-        .where(lt(rateLimitBuckets.windowStartedAt, new Date(now.getTime() - 15 * 60 * 1000)));
+      if (hasQueue) await tx.execute(sql`DELETE FROM media_queue_items WHERE ctid IN (SELECT ctid FROM media_queue_items WHERE room_code NOT IN (SELECT room_code FROM rooms) LIMIT 500)`);
+      if (hasPlayback) await tx.execute(sql`DELETE FROM media_playback_states WHERE ctid IN (SELECT ctid FROM media_playback_states WHERE room_code NOT IN (SELECT room_code FROM rooms) LIMIT 500)`);
+      await tx.execute(sql`
+        DELETE FROM rate_limit_buckets
+        WHERE "key" IN (
+          SELECT "key" FROM rate_limit_buckets
+          WHERE window_started_at < ${new Date(now.getTime() - 15 * 60 * 1000)}
+          LIMIT 500
+        )`);
       return codes;
     });
   }

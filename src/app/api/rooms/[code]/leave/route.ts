@@ -1,6 +1,9 @@
 import { roomStore } from "@/server/db";
 import { sessionAuthSchema } from "@/lib/validations";
-import { revokeLiveKitParticipant, notifyLiveKitHostTransferred } from "@/server/livekit";
+import {
+  revokeLiveKitParticipant, notifyLiveKitHostTransferred,
+  deleteMovieIngressBestEffort,
+} from "@/server/livekit";
 import {
   json, parseJsonBody, rateLimitGuard, resolveRoom, authenticateParticipant,
   validationError, internalError,
@@ -31,9 +34,16 @@ export async function POST(
     // the unexpired JWT cannot reconnect directly, bypassing join checks.
     const result = await roomStore.leaveRoom(auth.participant.id);
 
+    // The movie-stream key belongs to the host who created it: revoke the
+    // ingress when the host leaves so the old host cannot keep pushing
+    // RTMP into the room (or the promoted host inherit a stranger's key).
+    if (result.wasHost) {
+      await deleteMovieIngressBestEffort(room.roomCode);
+    }
+
     let livekitRevoked = true;
     try {
-      await revokeLiveKitParticipant(room.roomCode, auth.participant.id);
+      livekitRevoked = (await revokeLiveKitParticipant(room.roomCode, auth.participant.id)) !== null;
     } catch (err) {
       livekitRevoked = false;
       console.error("[API /leave] LiveKit revoke failed:", err instanceof Error ? err.message : err);

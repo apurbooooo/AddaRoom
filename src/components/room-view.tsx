@@ -27,7 +27,7 @@ import { useRoomDataChannel } from "@/hooks/use-room-data-channel";
 import { useMediaQueue } from "@/hooks/use-media-queue";
 import { useAudioPlayback } from "@/hooks/use-audio-playback";
 import { useNoiseFilter } from "@/hooks/use-noise-filter";
-import { micCaptureProcessing } from "@/lib/krisp";
+import { effectiveKrispRequested, micCaptureProcessing } from "@/lib/krisp";
 import { useFullscreen } from "@/hooks/use-fullscreen";
 import { useDeviceList } from "@/hooks/use-device-list";
 import { readDevicePrefs, writeDevicePrefs } from "@/hooks/use-device-prefs";
@@ -40,7 +40,7 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { boostShareAudioSender, describeShareAudio, getScreenShareOptions, getScreenSharePublishOptions, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode, shareAudioQuality } from "@/lib/media-constraints";
+import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode, shareAudioQuality, startScreenShareDirect } from "@/lib/media-constraints";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -54,7 +54,7 @@ import { clearRoomSession, saveRoomSession } from "@/lib/session-storage";
 import { soundManager } from "@/lib/sound-effects";
 import { fetchWithTimeout, isFetchTimeoutError, POLL_TIMEOUT_MS, REQUEST_TIMEOUT_MESSAGE } from "@/lib/fetch-with-timeout";
 import { selectIncomingMessages } from "@/lib/chat-notifications";
-import { shouldShowBrowserNotification, truncateNotificationBody } from "@/lib/viewing-options";
+import { isDuckingSpeaker, shouldShowBrowserNotification, truncateNotificationBody } from "@/lib/viewing-options";
 import { RoomNotificationToast, RoomNotification } from "@/components/room/room-notification-toast";
 import { capRoomNotifications, getRoomNotificationExpiry } from "@/lib/room-notifications";
 import { removeRoomToast, upsertRoomToast, type RoomToast } from "@/lib/room-toasts";
@@ -238,7 +238,11 @@ type RoomConnectionStage = "preparing" | "connecting" | "connected" | "reconnect
  * the noise floor up during silence — "noise comes and goes"), voice
  * isolation on. Krisp-on refinements are applied per enable/unmute.
  */
-const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = micCaptureProcessing(true, true);
+// Browser NS ON in the defaults: if Krisp never runs (unsupported,
+ // failed, SDK-internal restart), the mic still has cancellation.
+ // When Krisp does run, applyMicNoiseSuppression turns browser NS off
+ // on the live track. (Previously defaults had NS off assuming Krisp.)
+const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = micCaptureProcessing(true, false);
 
 export function RoomView({
   roomCode,
@@ -269,6 +273,7 @@ export function RoomView({
   // the API responds, so our own ROOM_DELETED disconnect arrives first.
   // Suppress the connection-error screen until the API verdict is known.
   const endingRoomRef = useRef(false);
+  const transferReconnectRef = useRef(false);
   const endedDisconnectDuringEndRef = useRef(false);
   const [toasts, setToasts] = useState<RoomToast[]>([]);
   // Mirror of `toasts` so replacement is computed synchronously in the
@@ -345,6 +350,10 @@ export function RoomView({
   const desiredCameraRef = useRef(initialMedia?.cameraEnabled ?? false);
   const appliedMediaRoomRef = useRef<Room | null>(null);
   const pendingActionsRef = useRef<Set<string>>(new Set());
+  // Mic device / noise settings changed while muted: the existing
+  // (muted) publication still holds the old device + constraints and
+  // a plain unmute would resurrect them. Flag it so unmute recaptures.
+  const pendingMicRecaptureRef = useRef(false);
 
   // Mic permission / error state
   // Nonce in the banner state: repeating the identical error still
@@ -471,6 +480,10 @@ export function RoomView({
 
   // Active speakers tracking
   const [speakingParticipantIds, setSpeakingParticipantIds] = useState<string[]>([]);
+  // Voice-ducking trigger only: remote humans with a live mic. The
+  // movie ingress / share-audio / self must never duck (see
+  // isDuckingSpeaker) — active-speaker is level-based on any track.
+  const [duckingSpeaking, setDuckingSpeaking] = useState(false);
 
   // Disconnect + stop tracks BEFORE showing any exit screen, so mic/camera
   // never stay live behind a dialog.
@@ -914,6 +927,11 @@ export function RoomView({
         dtx: false,
         red: true,
         audioPreset: { maxBitrate: 48_000, priority: "high" },
+        // Muted means the mic track actually stops (indicator off,
+        // privacy) and unmute reacquires — combined with the
+        // pending-recapture flag, device/noise changes made while
+        // muted are what come back on unmute.
+        stopMicTrackOnMute: true,
       },
     });
     const logDiagnostic = (message: string, error?: unknown) => {
@@ -939,6 +957,14 @@ export function RoomView({
     const handleDisconnected = (reason?: unknown) => {
       logDiagnostic("room disconnected event", reason);
       if (!active || exitKindRef.current || intentionalDisconnectRef.current) return;
+      if (transferReconnectRef.current) {
+        // Host transfer revoked our old token server-side; reconnect as member.
+        transferReconnectRef.current = false;
+        roomRef.current = null; setRoom(null); setConnected(false);
+        setConnectionStage("connecting");
+        void refreshSession().then(() => setConnectionRetry((r) => r + 1));
+        return;
+      }
       const exit = classifyDisconnectReason(reason);
       if (exit === "duplicate") {
         // Same identity joined elsewhere (another tab/device). Keep the
@@ -1086,6 +1112,16 @@ export function RoomView({
         setIsVideoEnabled(false);
       }
       if (pub.source === Track.Source.ScreenShareAudio) setScreenAudioAvailable(false);
+      if (pub.source === Track.Source.ScreenShare) {
+        // Browser "Stop sharing" ends the video track; make sure the
+        // share-audio track does not stay published on its own.
+        const audioPub = lkRoom.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+        if (audioPub?.track) {
+          lkRoom.localParticipant.unpublishTrack(audioPub.track, true).catch(() => {});
+          setScreenAudioAvailable(false);
+          setShareAudioPoor(false);
+        }
+      }
     };
     const handleLocalTrackMuted = (pub: any, participant?: Participant) => {
       if (!active) return;
@@ -1144,7 +1180,16 @@ export function RoomView({
       setIsScreenShareAllowed(sources.includes(Track.sourceToProto(Track.Source.ScreenShare)));
     };
     const handleActiveSpeakersChanged = (speakers: Participant[]) => {
-      if (active) setSpeakingParticipantIds(speakers.map((speaker) => speaker.identity));
+      if (!active) return;
+      setSpeakingParticipantIds(speakers.map((speaker) => speaker.identity));
+      setDuckingSpeaking(speakers.some((speaker) => {
+        const mic = speaker.getTrackPublication(Track.Source.Microphone);
+        return isDuckingSpeaker({
+          isLocal: speaker === lkRoom.localParticipant,
+          isMovie: isMovieParticipant(speaker),
+          micLive: Boolean(mic?.track) && !mic?.isMuted,
+        });
+      }));
     };
 
     const connectionAttempt = createRoomConnectionAttempt(
@@ -1250,10 +1295,12 @@ export function RoomView({
   // echo cancellation + voice isolation on. See micCaptureProcessing.
   const getMicCaptureOptions = useCallback(
     (noiseEnabled: boolean, deviceId?: string): AudioCaptureOptions => ({
-      ...micCaptureProcessing(noiseEnabled, isKrispRequested),
+      // After Krisp failed / on unsupported browsers, capture with
+      // browser NS on even though the Krisp pref is still saved.
+      ...micCaptureProcessing(noiseEnabled, effectiveKrispRequested(krispState, isKrispRequested)),
       ...(deviceId ? { deviceId } : {}),
     }),
-    [isKrispRequested],
+    [isKrispRequested, krispState],
   );
 
   const withPendingGuard = useCallback(
@@ -1290,32 +1337,53 @@ export function RoomView({
   /** Enables the mic, falling back to the default device if the saved one is gone. */
   const enableMicrophoneWithFallback = useCallback(
     async (targetRoom: Room, deviceId: string) => {
+      // Device/noise changed while muted (or the muted publication is
+      // on a different device than now selected): a plain unmute
+      // would resurrect the old device + constraints. Drop the muted
+      // publication so enabling recaptures with current settings.
+      const existing = targetRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
+      if (existing?.track && existing.isMuted) {
+        const currentDeviceId = existing.track.mediaStreamTrack?.getSettings?.().deviceId;
+        if (pendingMicRecaptureRef.current || (deviceId && currentDeviceId && currentDeviceId !== deviceId)) {
+          await targetRoom.localParticipant.unpublishTrack(existing.track, true).catch(() => {});
+        }
+      }
       try {
         await targetRoom.localParticipant.setMicrophoneEnabled(
           true,
           getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
         );
+        pendingMicRecaptureRef.current = false;
       } catch (err: any) {
         if (err?.name === "OverconstrainedError") {
-          // Exact AEC unsupported on this device: retry with AEC as a
-          // strong preference rather than leaving the user mic-less.
-          await targetRoom.localParticipant.setMicrophoneEnabled(true, {
-            ...getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
-            echoCancellation: true,
-          });
-          return;
+          // Exact AEC unsupported on this device (or the saved device
+          // rejects the constraints): retry with AEC as a strong
+          // preference rather than leaving the user mic-less.
+          try {
+            await targetRoom.localParticipant.setMicrophoneEnabled(true, {
+              ...getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
+              echoCancellation: true,
+            });
+            pendingMicRecaptureRef.current = false;
+            return;
+          } catch (retryErr: any) {
+            if (!deviceId || (retryErr?.name !== "OverconstrainedError" && retryErr?.name !== "NotFoundError")) {
+              throw retryErr;
+            }
+            // Still failing with the saved device: fall through to
+            // the default device below.
+          }
+        } else if (!(deviceId && err?.name === "NotFoundError")) {
+          throw err;
         }
-        if (deviceId && err?.name === "NotFoundError") {
-          await targetRoom.localParticipant.setMicrophoneEnabled(
-            true,
-            getMicCaptureOptions(isNoiseEnabled),
-          );
-          setSelectedMicId("");
-          writeDevicePrefs({ micId: "" });
-          pushToast("info", "Saved microphone was unavailable; using the default microphone.", "device-mic");
-          return;
-        }
-        throw err;
+        await targetRoom.localParticipant.setMicrophoneEnabled(
+          true,
+          getMicCaptureOptions(isNoiseEnabled),
+        );
+        pendingMicRecaptureRef.current = false;
+        setSelectedMicId("");
+        writeDevicePrefs({ micId: "" });
+        pushToast("info", "Saved microphone was unavailable; using the default microphone.", "device-mic");
       }
     },
     [getMicCaptureOptions, isNoiseEnabled, pushToast],
@@ -1329,20 +1397,17 @@ export function RoomView({
           deviceId ? { deviceId } : { facingMode },
         );
       } catch (err: any) {
-        if (err?.name === "OverconstrainedError") {
-          // Exact AEC unsupported on this device: retry with AEC as a
-          // strong preference rather than leaving the user mic-less.
-          await targetRoom.localParticipant.setMicrophoneEnabled(true, {
-            ...getMicCaptureOptions(isNoiseEnabled, deviceId || undefined),
-            echoCancellation: true,
-          });
-          return;
-        }
-        if (deviceId && err?.name === "NotFoundError") {
-          await targetRoom.localParticipant.setCameraEnabled(true, { facingMode });
-          setSelectedCameraId("");
-          writeDevicePrefs({ cameraId: "" });
-          pushToast("info", "Saved camera was unavailable; using the default camera.", "device-camera");
+        if (err?.name === "OverconstrainedError" || (deviceId && err?.name === "NotFoundError")) {
+          // The saved camera / facing constraint cannot be satisfied:
+          // retry the default camera. NEVER touch the microphone here
+          // (a copy-paste once turned the mic live when the camera
+          // failed — a privacy bug).
+          await targetRoom.localParticipant.setCameraEnabled(true, deviceId ? { facingMode } : {});
+          if (deviceId) {
+            setSelectedCameraId("");
+            writeDevicePrefs({ cameraId: "" });
+            pushToast("info", "Saved camera was unavailable; using the default camera.", "device-camera");
+          }
           return;
         }
         throw err;
@@ -1413,6 +1478,7 @@ export function RoomView({
 
   const handleToggleNoiseCancellation = () => {
     const on = isNoiseEnabled || isKrispRequested;
+    if (room && !room.localParticipant.isMicrophoneEnabled) pendingMicRecaptureRef.current = true;
     setNoiseEnabled(!on);
     void setKrispEnabled(!on);
     pushToast("info", on ? "Noise cancellation off." : "Noise cancellation on — friends hear only your voice.", "device-mic");
@@ -1436,6 +1502,7 @@ export function RoomView({
             await reapplyKrispIfNeeded(nextPublication.track as LocalAudioTrack);
           }
         }
+        if (!wasMicEnabled) pendingMicRecaptureRef.current = true;
         setNoiseEnabled(next);
         pushToast(
           "info",
@@ -1468,6 +1535,8 @@ export function RoomView({
     withPendingGuard("mic-device", async () => {
       const previousDeviceId = selectedMicId;
       if (!room || !room.localParticipant.isMicrophoneEnabled) {
+        // Applies on unmute via recapture, not the old muted track.
+        pendingMicRecaptureRef.current = true;
         setSelectedMicId(deviceId);
         writeDevicePrefs({ micId: deviceId });
         return;
@@ -1682,12 +1751,11 @@ export function RoomView({
           // Ask once, in the click gesture, so chat messages can
           // notify the sharer while they watch in another app.
           if (notificationPermission === "default") requestNotifications();
-          const opts = getScreenShareOptions(qualityMode);
-          await room.localParticipant.setScreenShareEnabled(
-            true,
-            opts,
-            getScreenSharePublishOptions(qualityMode),
-          );
+          // Direct getDisplayMedia + publishTrack: the SDK's
+          // setScreenShareEnabled drops windowAudio, so VLC/window
+          // shares never got the system-audio offer. Stop still uses
+          // setScreenShareEnabled(false) below.
+          await startScreenShareDirect(room.localParticipant, qualityMode);
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
           const audioPublication = room.localParticipant.getTrackPublication(
             Track.Source.ScreenShareAudio,
@@ -1974,16 +2042,20 @@ export function RoomView({
     // Optimistic: demote self immediately so controls respond without lag.
     setVerifiedHostId(targetId);
     setSession((previous) => ({ ...previous, role: "member" }));
-    const { ok, error } = await roomApiPost("moderate", {
+    transferReconnectRef.current = true;
+    const { ok, data, error } = await roomApiPost("moderate", {
       action: "transfer_host",
       targetParticipantId: targetId,
     });
     if (!ok) {
+      transferReconnectRef.current = false;
       setVerifiedHostId(previousHostId);
       setSession(previousSession);
       hostActionFailed(error || "Could not transfer host privileges.");
       return false;
     }
+    if (typeof data?.livekitToken === "string") livekitTokenRef.current = data.livekitToken;
+    if (!data?.requiresReconnect) transferReconnectRef.current = false;
     saveRoomSession({ ...previousSession, role: "member" });
     hostActionSucceeded("Host privileges transferred.");
     void sendHostBroadcast("host_transferred", targetId, { newHostId: targetId });
@@ -2228,8 +2300,8 @@ export function RoomView({
       {/* Top Header Bar */}
       <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
-          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
+          <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly ariaLabel="Leave room" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
+          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" ariaLabel="Leave room" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -2624,7 +2696,7 @@ export function RoomView({
                 <MediaStage currentItem={mediaQueue.currentItem} isPlaying={mediaQueue.isPlaying} currentTime={mediaQueue.currentTime} isHost={mediaQueue.canControlCurrentItem} canAddMedia={true} onPlay={mediaQueue.play} onPause={mediaQueue.pause} onSeek={mediaQueue.seek} onEnded={mediaQueue.nextItem} onOpenAddMedia={() => setIsAddMediaOpen(true)} onTimeUpdate={mediaQueue.setCurrentTime} />
               </section>
               <section className="h-28 sm:h-32 flex-shrink-0 border-t border-[#222]">
-                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} isMicEnabled={isMicEnabled} onToggleMic={handleToggleMic} onLeaveRoom={handleLeaveRoom} anyoneSpeaking={speakingParticipantIds.length > 0} zoomers={zoomers} onZoomPresence={sendZoomPresence} notificationPermission={notificationPermission} onRequestNotifications={requestNotifications} />
+                <ParticipantGrid localParticipant={room?.localParticipant} remoteParticipants={remoteParticipants} raisedHands={raisedHands} messages={messages} currentParticipantId={session.participantId} onSendMessage={sendMessage} unreadCount={unreadCount} onOpenChat={() => { setIsChatOpen(true); setUnreadCount(0); }} networkMetrics={networkMetrics} onStopScreenShare={handleToggleScreenShare} qualityMode={qualityMode} onChangeQualityMode={handleChangeQualityMode} isMicEnabled={isMicEnabled} onToggleMic={handleToggleMic} onLeaveRoom={handleLeaveRoom} anyoneSpeaking={duckingSpeaking} zoomers={zoomers} onZoomPresence={sendZoomPresence} notificationPermission={notificationPermission} onRequestNotifications={requestNotifications} />
               </section>
             </>
           ) : <ParticipantGrid
@@ -2643,7 +2715,7 @@ export function RoomView({
             isMicEnabled={isMicEnabled}
             onToggleMic={handleToggleMic}
             onLeaveRoom={handleLeaveRoom}
-            anyoneSpeaking={speakingParticipantIds.length > 0}
+            anyoneSpeaking={duckingSpeaking}
             zoomers={zoomers}
             onZoomPresence={sendZoomPresence}
             notificationPermission={notificationPermission}
@@ -2864,6 +2936,8 @@ export function RoomView({
         onClose={() => setIsInviteOpen(false)}
         roomCode={roomCode}
         roomTitle={roomTitle ?? "AddaRoom"}
+        isLocked={isLocked}
+        hasPassword={hasRoomPassword}
       />
 
       {/* Host Controls Dialog */}

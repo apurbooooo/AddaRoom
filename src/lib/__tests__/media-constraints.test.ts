@@ -9,6 +9,10 @@ import {
   saveShareQualityMode,
   shareAudioQuality,
   shouldRenderLiveScreenVideo,
+  boostShareAudioSender,
+  getDisplayMediaConstraints,
+  shareQualityUploadMbps,
+  shareQualityOption,
 } from "@/lib/media-constraints";
 
 describe("screen share capture presets", () => {
@@ -28,8 +32,53 @@ describe("screen share capture presets", () => {
     });
   });
 
-  it("leaves capture quality to the browser in Auto mode", () => {
+  it("Auto is an honest 1080p30 capture cap, not 'browser decides'", () => {
     expect(getScreenShareOptions("auto").audio).toMatchObject({ echoCancellation: false, channelCount: 2 });
+    expect(getScreenShareOptions("auto").resolution).toEqual({ width: 1920, height: 1080, frameRate: 30 });
+    expect(shareQualityOption("auto").spec).not.toMatch(/browser decides/i);
+  });
+
+  it("upload labels match encoding + simulcast layers + audio", () => {
+    expect(shareQualityUploadMbps("high60")).toBeCloseTo(14.056);
+    expect(shareQualityUploadMbps("movie")).toBeCloseTo(9.856);
+    expect(shareQualityUploadMbps("high")).toBeCloseTo(9.356);
+    expect(shareQualityUploadMbps("balanced")).toBeCloseTo(3.356);
+    expect(shareQualityUploadMbps("saver")).toBeCloseTo(1.056);
+    expect(shareQualityUploadMbps("auto")).toBeNull();
+    for (const option of SHARE_QUALITY_OPTIONS) {
+      const mbps = shareQualityUploadMbps(option.mode);
+      if (mbps !== null) {
+        const labelled = Number(option.upload.match(/~([\d.]+)/)?.[1]);
+        expect(Math.abs(labelled - mbps)).toBeLessThan(0.15);
+      }
+    }
+  });
+
+  it("display-media constraints carry windowAudio (SDK drops it)", () => {
+    const constraints = getDisplayMediaConstraints("movie", false);
+    expect(constraints.windowAudio).toBe("system");
+    expect(constraints.systemAudio).toBe("include");
+    expect(constraints.video).toEqual({
+      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: 30,
+    });
+    expect(constraints.audio).toMatchObject({
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      channelCount: 2, sampleRate: 48000, restrictOwnAudio: true,
+    });
+    expect(getDisplayMediaConstraints("high60", true).video).toEqual({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: 60,
+    });
+  });
+
+  it("share-audio sender pin sets no video-only degradationPreference", async () => {
+    let applied: Record<string, unknown> | null = null;
+    const sender = {
+      getParameters: () => ({ encodings: [{}] }),
+      setParameters: async (params: Record<string, unknown>) => { applied = params; },
+    };
+    await expect(boostShareAudioSender(sender as never)).resolves.toBe(true);
+    expect(applied).not.toHaveProperty("degradationPreference");
+    expect((applied as unknown as { encodings: Array<{ maxBitrate: number }> }).encodings[0].maxBitrate).toBe(256_000);
   });
 
   it("Movie mode captures 1080p30 motion content with clean stereo audio", () => {

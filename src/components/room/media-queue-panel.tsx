@@ -48,7 +48,7 @@ export function MediaQueuePanel({
         </span>
         <button
             onClick={onOpenAddMedia}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-brand/20 hover:bg-brand/30 text-brand text-xs font-semibold transition-colors min-h-[28px]"
+            className="flex min-h-11 items-center gap-1 px-3 py-1 rounded-lg bg-brand/20 hover:bg-brand/30 text-brand text-xs font-semibold transition-colors"
           >
           <Plus className="w-3 h-3" /> Add
         </button>
@@ -56,7 +56,7 @@ export function MediaQueuePanel({
 
       <div className="flex-1 overflow-y-auto scrollable-panel space-y-1 p-2">
         {queue.length === 0 ? (
-          <p className="text-xs text-gray-600 italic p-2 text-center">
+          <p className="text-xs text-gray-400 italic p-2 text-center">
             {isHost ? "Add media to start watching together" : "No media in queue"}
           </p>
         ) : (
@@ -74,14 +74,15 @@ export function MediaQueuePanel({
                 {typeIcon(item.type)}
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-semibold text-white truncate">{item.title}</p>
-                  <p className="text-[10px] text-gray-500 truncate">by {item.addedByName}</p>
+                  <p className="text-[10px] text-gray-400 truncate">by {item.addedByName}</p>
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
                   {(isHost || item.addedBy === localParticipantId) && !isCurrent && (
                     <button
                       onClick={() => onPlayItem(idx)}
-                      className="p-1 rounded-lg hover:bg-brand/20 text-brand transition-colors min-w-[24px] min-h-[24px] flex items-center justify-center"
+                      className="p-1 rounded-lg hover:bg-brand/20 text-brand transition-colors min-w-11 min-h-11 flex items-center justify-center"
                       title="Play this item"
+                      aria-label={`Play ${item.title}`}
                     >
                       <Play className="w-3 h-3" />
                     </button>
@@ -92,8 +93,9 @@ export function MediaQueuePanel({
                   {(isHost || item.addedBy === localParticipantId) && (
                     <button
                       onClick={() => onRemoveItem(item.id)}
-                      className="p-1 rounded-lg hover:bg-rose-500/20 text-rose-400 transition-colors min-w-[24px] min-h-[24px] flex items-center justify-center"
+                      className="p-1 rounded-lg hover:bg-rose-500/20 text-rose-400 transition-colors min-w-11 min-h-11 flex items-center justify-center"
                       title="Remove from queue"
+                      aria-label={`Remove ${item.title} from queue`}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>

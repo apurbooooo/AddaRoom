@@ -7,6 +7,8 @@ interface BrandLogoProps {
   withTagline?: boolean;
   symbolOnly?: boolean;
   className?: string;
+  /** Override when onClick does something other than go home (e.g. leave room). */
+  ariaLabel?: string;
   onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
@@ -16,15 +18,15 @@ const sizes = {
   lg: { width: 208, height: 49, symbol: 46 },
 };
 
-export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", onClick }: BrandLogoProps) {
+export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", ariaLabel = "AddaRoom Home", onClick }: BrandLogoProps) {
   const current = sizes[size];
 
   return (
     <Link
       href="/"
       onClick={onClick}
-      className={`inline-flex items-center gap-2.5 group select-none transition-transform active:scale-95 ${className}`}
-      aria-label="AddaRoom Home"
+      className={`inline-flex min-h-11 items-center gap-2.5 group select-none transition-transform active:scale-95 ${className}`}
+      aria-label={ariaLabel}
     >
       <Image
         src={symbolOnly ? "/brand/addaroom-symbol.svg" : "/brand/addaroom-wordmark.svg"}

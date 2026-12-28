@@ -69,7 +69,7 @@ export function ScreenChatOverlaySettings({
         {/* Enable / Disable */}
         <div className="flex items-center justify-between py-2 border-b border-slate-800 mb-3">
           <label htmlFor="overlay-enabled" className="text-sm font-medium text-slate-200">Enable Overlay</label>
-          <label className="relative inline-flex items-center cursor-pointer">
+          <label className="relative inline-flex min-h-11 min-w-11 items-center justify-center cursor-pointer">
             <input
               id="overlay-enabled"
               data-autofocus
@@ -101,7 +101,7 @@ export function ScreenChatOverlaySettings({
                 type="button"
                 aria-pressed={config.position === pos}
                 onClick={() => handleChange({ position: pos })}
-                className={`py-2 px-3 rounded-xl border text-center font-medium transition-colors ${
+                className={`min-h-11 py-2 px-3 rounded-xl border text-center font-medium transition-colors ${
                   config.position === pos
                     ? "bg-violet-600/30 border-violet-500 text-violet-200"
                     : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
@@ -127,7 +127,7 @@ export function ScreenChatOverlaySettings({
             step="0.05"
             value={config.opacity}
             onChange={(e) => handleChange({ opacity: parseFloat(e.target.value) })}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-violet-500"
+            className="h-11 w-full cursor-pointer accent-violet-500"
           />
         </div>
 
@@ -145,7 +145,7 @@ export function ScreenChatOverlaySettings({
             step="1"
             value={config.fadeOutSeconds}
             onChange={(e) => handleChange({ fadeOutSeconds: parseInt(e.target.value, 10) })}
-            className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-violet-500"
+            className="h-11 w-full cursor-pointer accent-violet-500"
           />
         </div>
 
@@ -157,13 +157,13 @@ export function ScreenChatOverlaySettings({
             type="checkbox"
             checked={config.hideOwnMessages}
             onChange={(e) => handleChange({ hideOwnMessages: e.target.checked })}
-            className="w-4 h-4 rounded bg-slate-950 border-slate-700 text-violet-600 focus:ring-violet-500 cursor-pointer"
+            className="h-6 w-6 shrink-0 rounded bg-slate-950 border-slate-700 text-violet-600 focus:ring-violet-500 cursor-pointer"
           />
         </div>
 
         <button
           onClick={onClose}
-          className="mt-5 w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs transition-colors"
+          className="mt-5 min-h-11 w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs transition-colors"
         >
           Done
         </button>

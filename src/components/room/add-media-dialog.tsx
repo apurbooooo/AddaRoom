@@ -126,7 +126,7 @@ export function AddMediaDialog({
               role="tab"
               aria-selected={activeTab === tab.id}
               onClick={() => { setActiveTab(tab.id); setError(null); }}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition-colors border-b-2 ${
+              className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition-colors border-b-2 ${
                 activeTab === tab.id
                   ? "border-brand text-brand"
                   : "border-transparent text-gray-400 hover:text-gray-200"
@@ -158,7 +158,7 @@ export function AddMediaDialog({
                   value={youtubeInput}
                   onChange={(e) => setYoutubeInput(e.target.value)}
                   placeholder="YouTube, open.spotify.com, or soundcloud.com link"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                  className="min-h-11 w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
               <div>
@@ -168,7 +168,7 @@ export function AddMediaDialog({
                   value={youtubeTitle}
                   onChange={(e) => setYoutubeTitle(e.target.value)}
                   placeholder="YouTube Video"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                  className="min-h-11 w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
             </>
@@ -185,7 +185,7 @@ export function AddMediaDialog({
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                   placeholder="https://example.com/video.mp4"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                  className="min-h-11 w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
               <div>
@@ -195,7 +195,7 @@ export function AddMediaDialog({
                   value={urlTitle}
                   onChange={(e) => setUrlTitle(e.target.value)}
                   placeholder="My Video"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                  className="min-h-11 w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
                 />
               </div>
             </>

@@ -108,9 +108,18 @@ export function getParticipantTrackSources(options: {
   return sources;
 }
 
+/**
+ * Per-request timeout (seconds) for every LiveKit server API call, so a
+ * wedged LiveKit endpoint cannot hang an API route to the platform limit.
+ * Normal calls complete in well under a second.
+ */
+export const LIVEKIT_REQUEST_TIMEOUT_SECONDS = 6;
+
 export function getRoomServiceClient(): RoomServiceClient {
   const { apiKey, apiSecret, serverUrl } = getLiveKitConfig();
-  return new RoomServiceClient(serverUrl, apiKey, apiSecret);
+  return new RoomServiceClient(serverUrl, apiKey, apiSecret, {
+    requestTimeout: LIVEKIT_REQUEST_TIMEOUT_SECONDS,
+  });
 }
 
 function isNotFoundError(err: unknown): boolean {
@@ -135,27 +144,51 @@ export async function closeLiveKitRoom(roomCode: string): Promise<void> {
 }
 
 /**
- * Disconnect a participant and revoke tokens issued before now, so an
+ * Disconnect a participant and revoke tokens issued up to now, so an
  * unexpired JWT cannot be used to reconnect directly to LiveKit (bypassing
- * capacity/lock/password checks in the join API). Used for kick AND leave.
- * If the participant/room is not present in LiveKit there is nothing live
- * to disconnect; note LiveKit offers no way to revoke a token for a
- * participant who never connected, so that residual window (until JWT
- * expiry) is documented rather than hidden.
+ * capacity/lock/password checks in the join API). Used for kick, leave, and
+ * host transfer (the old host's roomAdmin token must not survive demotion;
+ * they reconnect with the fresh member token from the transfer response).
+ *
+ * revokeTokenTs is now+1s: LiveKit invalidates tokens whose nbf is BEFORE
+ * the timestamp, so +1 also covers a token minted in the same second as
+ * the kick/transfer (e.g. a racing /session refresh). Callers issuing a
+ * replacement token must wait until that second (see
+ * waitForTokenRevocationSecond) or the fresh token would be born revoked.
+ *
+ * Returns the revocation timestamp (seconds), or null when the participant
+ * was not present in LiveKit. Residual risk, documented not hidden: if the
+ * participant never connected (or the room does not exist in LiveKit yet),
+ * LiveKit has nowhere to record the revocation and a previously issued JWT
+ * can still join directly until it expires (2h TTL).
  */
-export async function revokeLiveKitParticipant(roomCode: string, participantId: string): Promise<void> {
+export async function revokeLiveKitParticipant(
+  roomCode: string,
+  participantId: string,
+): Promise<number | null> {
   const client = getRoomServiceClient();
+  const revokeTokenTs = Math.floor(Date.now() / 1000) + 1;
   try {
     await client.removeParticipant(roomCode, participantId, {
-      revokeTokenTs: BigInt(Math.floor(Date.now() / 1000)),
+      revokeTokenTs: BigInt(revokeTokenTs),
     });
+    return revokeTokenTs;
   } catch (err) {
-    if (isNotFoundError(err)) return;
+    if (isNotFoundError(err)) return null;
     throw err;
   }
 }
 
-export async function kickLiveKitParticipant(roomCode: string, participantId: string): Promise<void> {
+/** Wait until a token minted now would have nbf >= revokeTokenTs. */
+export async function waitForTokenRevocationSecond(
+  revokeTokenTs: number | null,
+): Promise<void> {
+  if (!revokeTokenTs) return;
+  const waitMs = revokeTokenTs * 1000 - Date.now();
+  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+}
+
+export async function kickLiveKitParticipant(roomCode: string, participantId: string): Promise<number | null> {
   return revokeLiveKitParticipant(roomCode, participantId);
 }
 
@@ -271,7 +304,9 @@ export interface MovieIngressClient {
 
 export function getIngressClient(): IngressClient {
   const { apiKey, apiSecret, serverUrl } = getLiveKitConfig();
-  return new IngressClient(serverUrl, apiKey, apiSecret);
+  return new IngressClient(serverUrl, apiKey, apiSecret, {
+    requestTimeout: LIVEKIT_REQUEST_TIMEOUT_SECONDS,
+  });
 }
 
 type VideoQualityValue = IngressVideoEncodingOptions["layers"][number]["quality"];
@@ -360,16 +395,11 @@ export interface MovieIngressCreated {
 // IngressState.Status: 0 inactive, 1 buffering, 2 publishing, 3 error, 4 complete.
 const INGRESS_BUFFERING = 1;
 const INGRESS_PUBLISHING = 2;
-const INGRESS_ERROR = 3;
-const INGRESS_COMPLETE = 4;
-/** Waiting (inactive) ingresses older than this are orphans, safe to prune. */
-const STALE_INGRESS_AGE_MS = 10 * 60 * 1000;
 /**
- * LiveKit Cloud caps total ingress objects per project (small limit).
- * When the project holds at least this many, prune oldest inactive ones
- * even if young, so a new movie can still start.
+ * Other rooms' ingresses are pruned only when their last activity is older
+ * than this (see pruneStaleMovieIngresses griefing guard).
  */
-const INGRESS_SOFT_LIMIT = 8;
+const STALE_INGRESS_AGE_MS = 10 * 60 * 1000;
 
 function isMovieIngress(ingress: IngressInfo): boolean {
   return (
@@ -399,57 +429,37 @@ function ingressLastActivityMs(ingress: IngressInfo): number | null {
  * Delete orphaned movie ingresses so the project's total-ingress limit
  * doesn't block new movies. Orphans accumulate when rooms end or dialogs
  * close without cleanup. Rules:
- * - This room's own ingresses always go (replacement revokes the old key).
- * - Other rooms: never touch an actively streaming (buffering/publishing)
- *   ingress, and never touch ingresses that aren't ours.
- * - Error/complete ingresses are dead — delete at any age.
- * - Inactive (waiting) ingresses delete only when stale (>10 min), unless
- *   `aggressive` (after a limit-exceeded error) or the project is at the
- *   soft limit, in which case oldest inactive go first.
+ * - This room's own movie ingresses always go (replacement revokes the old
+ *   key). Non-movie ingresses are never touched, even in this room.
+ * - Other rooms (griefing guard — anyone can become a host and trigger a
+ *   prune by creating a movie stream): an ingress is deleted ONLY when it
+ *   is provably stale — not actively streaming, with a known last-activity
+ *   timestamp older than STALE_INGRESS_AGE_MS. Young waiting ingresses
+ *   (host about to start ffmpeg), recently-errored/completed ones, and
+ *   ingresses with unknown age are all left alone, even under project
+ *   limit pressure; the create then surfaces INGRESS_LIMIT instead of
+ *   sacrificing another room's stream.
  * Best-effort: a failed delete is logged and skipped, never thrown.
  * Returns how many were deleted. Never logs stream keys.
  */
 export async function pruneStaleMovieIngresses(
   roomCode: string,
   client: MovieIngressClient,
-  options: { aggressive?: boolean; now?: number } = {},
+  options: { now?: number } = {},
 ): Promise<number> {
   const now = options.now ?? Date.now();
   const all = await client.listIngress();
-  const own = all.filter((ingress) => ingress.roomName === roomCode);
-  const others = all.filter(
-    (ingress) => ingress.roomName !== roomCode && isMovieIngress(ingress) && !isActivelyStreaming(ingress),
-  );
-
-  const dead = others.filter(
-    (ingress) => ingress.state?.status === INGRESS_ERROR || ingress.state?.status === INGRESS_COMPLETE,
-  );
-  const waiting = others
-    .filter((ingress) => !dead.includes(ingress))
-    .sort((a, b) => (ingressLastActivityMs(a) ?? 0) - (ingressLastActivityMs(b) ?? 0));
-  const staleWaiting = waiting.filter((ingress) => {
-    const last = ingressLastActivityMs(ingress);
-    return last !== null && now - last > STALE_INGRESS_AGE_MS;
-  });
-
   const toDelete = new Map<string, IngressInfo>();
-  for (const ingress of [...own, ...dead, ...staleWaiting]) {
-    if (ingress.ingressId) toDelete.set(ingress.ingressId, ingress);
-  }
-
-  if (options.aggressive) {
-    for (const ingress of waiting) {
-      if (ingress.ingressId) toDelete.set(ingress.ingressId, ingress);
-    }
-  } else if (all.length - toDelete.size >= INGRESS_SOFT_LIMIT) {
-    // Near the project limit: sacrifice oldest waiting ingresses (they may
-    // belong to rooms whose host never started ffmpeg) until under it.
-    let remaining = all.length - toDelete.size;
-    for (const ingress of waiting) {
-      if (remaining < INGRESS_SOFT_LIMIT) break;
-      if (!ingress.ingressId || toDelete.has(ingress.ingressId)) continue;
+  for (const ingress of all) {
+    if (!ingress.ingressId || !isMovieIngress(ingress)) continue;
+    if (ingress.roomName === roomCode) {
       toDelete.set(ingress.ingressId, ingress);
-      remaining -= 1;
+      continue;
+    }
+    if (isActivelyStreaming(ingress)) continue;
+    const last = ingressLastActivityMs(ingress);
+    if (last !== null && now - last > STALE_INGRESS_AGE_MS) {
+      toDelete.set(ingress.ingressId, ingress);
     }
   }
 
@@ -479,9 +489,9 @@ function isIngressLimitError(err: unknown): boolean {
 /**
  * Create the room's movie ingress, deleting any existing ingress for the
  * room first (one movie at a time; also revokes any previously issued key)
- * and pruning orphaned ingresses from other rooms so the project-wide
- * ingress limit doesn't block creation. On a limit-exceeded error, prunes
- * aggressively and retries once.
+ * and pruning provably-stale orphaned ingresses from other rooms. On a
+ * limit-exceeded error, prunes stale orphans once more and retries once —
+ * it never deletes another room's young/active ingress to make room.
  */
 export async function createMovieIngress(
   roomCode: string,
@@ -510,8 +520,8 @@ export async function createMovieIngress(
     info = await attempt();
   } catch (err) {
     if (!isIngressLimitError(err)) throw err;
-    console.warn("[movie-stream] ingress limit hit; pruning aggressively and retrying");
-    await pruneStaleMovieIngresses(roomCode, client, { aggressive: true });
+    console.warn("[movie-stream] ingress limit hit; pruning stale orphans and retrying");
+    await pruneStaleMovieIngresses(roomCode, client);
     info = await attempt();
   }
   return { ingressId: info.ingressId, rtmpUrl: info.url, streamKey: info.streamKey };
@@ -560,7 +570,8 @@ export async function getMovieIngressStatus(
     case 2:
       return { status: "streaming" };
     case 3:
-      return { status: "error", error: movie.state?.error || undefined };
+      // Do not echo LiveKit's raw ingress error to the client.
+      return { status: "error", error: "The movie stream reported an error. Stop it and create a new stream." };
     case 4:
       return { status: "complete" };
     default:

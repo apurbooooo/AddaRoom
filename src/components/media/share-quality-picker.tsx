@@ -60,7 +60,7 @@ export function ShareQualityPicker({
                 <Icon className="h-[18px] w-[18px]" aria-hidden />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5">
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className={`text-[13px] font-semibold ${selected ? "text-white" : "text-gray-100"}`}>
                     {option.name}
                   </span>
@@ -71,7 +71,7 @@ export function ShareQualityPicker({
                     </span>
                   )}
                 </span>
-                <span className="mt-0.5 block truncate text-[11px] text-gray-400">
+                <span className="mt-0.5 block text-[11px] leading-snug text-gray-400">
                   {option.useCase} · {option.upload}
                 </span>
               </span>

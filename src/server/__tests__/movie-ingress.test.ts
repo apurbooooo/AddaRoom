@@ -96,31 +96,38 @@ describe("createMovieIngress", () => {
     expect(calls).toBe(2);
   });
 
-  it("prunes stale/dead orphan ingresses but preserves active and young waiting ones", async () => {
+  it("prunes only provably stale other-room ingresses (griefing guard)", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const client = fakeClient([
       // Own room: always replaced.
       fakeIngress({ ingressId: "IN_own" }),
-      // Other room, error state: dead, pruned at any age.
-      fakeIngress({ ingressId: "IN_error", roomName: "other-room", state: { status: 3, updatedAt: BigInt(nowSec) } }),
+      // Own room but not a movie ingress: never touched.
+      fakeIngress({ ingressId: "IN_own_foreign", name: "someone-else", participantIdentity: "other", state: { status: 0, updatedAt: BigInt(nowSec - 7200) } }),
+      // Other room, error state but young: kept (host may be retrying).
+      fakeIngress({ ingressId: "IN_error_young", roomName: "other-room", state: { status: 3, updatedAt: BigInt(nowSec) } }),
+      // Other room, error state and stale: orphan, pruned.
+      fakeIngress({ ingressId: "IN_error_stale", roomName: "other-room", state: { status: 3, updatedAt: BigInt(nowSec - 3600) } }),
       // Other room, inactive for an hour: orphan, pruned.
       fakeIngress({ ingressId: "IN_stale", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 3600) } }),
-      // Other room, actively publishing: never touched.
+      // Other room, actively publishing: never touched, however old.
       fakeIngress({ ingressId: "IN_live", roomName: "other-room", state: { status: 2, updatedAt: BigInt(nowSec - 7200) } }),
       // Other room, just created and waiting for ffmpeg: kept.
       fakeIngress({ ingressId: "IN_young", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 60) } }),
+      // Other room, unknown age: kept (cannot prove it is stale).
+      fakeIngress({ ingressId: "IN_unknown_age", roomName: "other-room", state: { status: 0 } }),
       // Not ours: never touched.
       fakeIngress({ ingressId: "IN_foreign", roomName: "other-room", name: "someone-else", participantIdentity: "other", state: { status: 4, updatedAt: BigInt(nowSec - 7200) } }),
     ]);
     await createMovieIngress("abcde-fghjk", client);
-    expect(client.deleted.sort()).toEqual(["IN_error", "IN_own", "IN_stale"]);
+    expect(client.deleted.sort()).toEqual(["IN_error_stale", "IN_own", "IN_stale"]);
   });
 
-  it("prunes aggressively and retries once on ingress limit exceeded", async () => {
+  it("retries once on ingress limit exceeded without sacrificing young/live ingresses", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const client = fakeClient([
       fakeIngress({ ingressId: "IN_young", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 60) } }),
       fakeIngress({ ingressId: "IN_live", roomName: "other-room", state: { status: 2, updatedAt: BigInt(nowSec - 60) } }),
+      fakeIngress({ ingressId: "IN_stale", roomName: "other-room", state: { status: 0, updatedAt: BigInt(nowSec - 3600) } }),
     ]);
     let calls = 0;
     client.createIngress = vi.fn(async () => {
@@ -131,8 +138,10 @@ describe("createMovieIngress", () => {
     const created = await createMovieIngress("abcde-fghjk", client);
     expect(calls).toBe(2);
     expect(created.ingressId).toBe("IN_1");
-    // Young waiting orphan sacrificed on retry; live stream preserved.
-    expect(client.deleted).toEqual(["IN_young"]);
+    // Only the provably stale orphan is pruned (once before create, once
+    // on the limit retry — the fake list never shrinks); young waiting and
+    // live streams in other rooms are never sacrificed to make room.
+    expect(client.deleted).toEqual(["IN_stale", "IN_stale"]);
   });
 
   it("does not retry auth/enablement errors", async () => {
@@ -165,20 +174,20 @@ describe("deleteMovieIngress / status", () => {
 });
 
 describe("pruneStaleMovieIngresses", () => {
-  it("sacrifices oldest waiting ingresses when at the soft limit", async () => {
+  it("never sacrifices young waiting ingresses, however many there are", async () => {
     const now = Date.now();
     const nowSec = Math.floor(now / 1000);
-    const waiting = Array.from({ length: 9 }, (_, i) =>
+    const waiting = Array.from({ length: 12 }, (_, i) =>
       fakeIngress({
         ingressId: `IN_wait_${i}`,
         roomName: `room-${i}`,
-        state: { status: 0, updatedAt: BigInt(nowSec - (9 - i) * 30) },
+        state: { status: 0, updatedAt: BigInt(nowSec - (12 - i) * 30) },
       }),
     );
     const client = fakeClient(waiting);
     const deleted = await pruneStaleMovieIngresses("abcde-fghjk", client, { now });
-    expect(deleted).toBe(2); // 9 -> 7, under the soft limit of 8
-    expect(client.deleted).toEqual(["IN_wait_0", "IN_wait_1"]); // oldest first
+    expect(deleted).toBe(0);
+    expect(client.deleted).toEqual([]);
   });
 });
 

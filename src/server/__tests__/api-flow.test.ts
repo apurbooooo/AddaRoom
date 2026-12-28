@@ -56,10 +56,10 @@ describe("AddaRoom Security, Crypto & API Validations", () => {
       hostName: "Apurbo",
     }).data?.avatar).toBe(DEFAULT_AVATAR_ID);
 
-    // Invalid capacity (must be 2, 3, 4, or 6 only)
+    // Invalid capacity (must be 2-6 only)
     const invalidCap = createRoomSchema.safeParse({
       title: "Weekend Adda",
-      capacity: 5, // Not allowed!
+      capacity: 7, // Not allowed!
       hostName: "Apurbo",
     });
     expect(invalidCap.success).toBe(false);

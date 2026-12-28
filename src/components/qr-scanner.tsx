@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CameraOff, Check, Flashlight, FlashlightOff, RefreshCw, X } from "lucide-react";
 import { parseRoomCodeFromQr } from "@/lib/qr-scan";
+import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 type ScannerState = "starting" | "scanning" | "found" | "error";
 
@@ -21,6 +22,10 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
 
+  // The scanner opens above the join-code modal: registering as the
+  // topmost dialog gives it initial focus, the Tab trap and Escape
+  // (previously Escape closed the modal underneath instead).
+  const modal = useModalDialog(true, onClose);
   const readerRef = useRef<{ reset: () => void } | null>(null);
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
@@ -141,9 +146,9 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
 
   return (
     <div
+      ref={modal.dialogRef}
+      {...modal.dialogProps}
       className="fixed inset-0 z-[70] flex flex-col bg-black text-white safe-area-dialog"
-      role="dialog"
-      aria-modal="true"
       aria-label="Scan a room QR code"
     >
       <div className="flex items-center justify-between py-2">
@@ -202,7 +207,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
             <p className="max-w-xs text-sm leading-6 text-zinc-300">{error}</p>
             <button
               onClick={onClose}
-              className="mt-1 rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-bold text-black hover:bg-cyan-300"
+              className="mt-1 min-h-11 rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-bold text-black hover:bg-cyan-300"
             >
               Type the code instead
             </button>
@@ -214,13 +219,13 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         <p className="text-center text-sm font-medium text-zinc-200" role="status">
           {state === "found" ? `Found room ${foundCode} — joining…` : hint}
         </p>
-        <p className="text-center text-xs text-zinc-500">Hold steady and fit the whole QR inside the frame.</p>
+        <p className="text-center text-xs text-zinc-400">Hold steady and fit the whole QR inside the frame.</p>
         {(torchSupported || hasMultipleCameras) && state === "scanning" && (
           <div className="flex gap-2">
             {torchSupported && (
               <button
                 onClick={() => void toggleTorch()}
-                className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
+                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
               >
                 {torchOn ? <FlashlightOff className="h-4 w-4" /> : <Flashlight className="h-4 w-4" />}
                 {torchOn ? "Torch off" : "Torch"}
@@ -229,7 +234,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
             {hasMultipleCameras && (
               <button
                 onClick={() => setFacing((f) => (f === "environment" ? "user" : "environment"))}
-                className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
+                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
               >
                 <RefreshCw className="h-4 w-4" /> Switch camera
               </button>

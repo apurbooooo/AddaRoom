@@ -5,11 +5,11 @@ import {
 import { joinRoomWithPasswordSchema } from "@/lib/validations";
 import { generateSessionSecret } from "@/lib/crypto";
 import { assertLiveKitConfigured, createLiveKitToken } from "@/server/livekit";
-import { checkRoomJoinAttemptLimit } from "@/server/rate-limit";
+import { checkRoomJoinAttemptLimit, recordRoomJoinFailure } from "@/server/rate-limit";
 import { getClientLiveKitUrl } from "@/lib/livekit-url";
 import {
   json, apiError, roomNotFound, parseRoomCodeParam, parseJsonBody,
-  rateLimitGuard, validationError, internalError,
+  rateLimitGuard, rateLimitedResponse, validationError, internalError,
 } from "@/server/api-helpers";
 
 export async function POST(
@@ -37,21 +37,27 @@ export async function POST(
     const room = await roomStore.getRoomByCode(normalized);
     if (!room) return roomNotFound();
 
-    // Per-room attempt cap (all IPs) before any bcrypt work.
-    if (!(await checkRoomJoinAttemptLimit(room.roomCode))) {
-      return json(
-        { error: "RATE_LIMITED", code: "RATE_LIMITED", message: "Too many join attempts for this room. Try again later." },
-        429,
-        { "Retry-After": "900" },
-      );
+    // Password-guessing caps before any bcrypt work — only for rooms that
+    // actually have a password, and only failures count toward the
+    // per-room cap, so legitimate joins cannot be locked out by an
+    // attacker burning attempts (see rate-limit.ts).
+    if (room.roomPasswordHash) {
+      const joinLimit = await checkRoomJoinAttemptLimit(req, room.roomCode);
+      if (!joinLimit.allowed) {
+        return rateLimitedResponse(
+          "Too many join attempts for this room. Try again later.",
+          joinLimit.retryAfterSeconds,
+        );
+      }
     }
 
     const { displayName, avatar, password } = parsed.data;
     const sessionSecret = generateSessionSecret();
 
     try {
-      // Password is verified inside the store's join transaction/lock,
-      // after locked/full/duplicate-name checks.
+      // Password is verified in the store after locked/full/duplicate
+      // checks, outside the room-row lock; the join transaction re-checks
+      // everything (including that the hash did not change) before insert.
       const { room: joinedRoom, participant } = await roomStore.joinRoom(room.id, {
         displayName,
         avatar,
@@ -59,17 +65,28 @@ export async function POST(
         password,
       });
 
-      const livekitToken = await createLiveKitToken({
-        roomCode: joinedRoom.roomCode,
-        participantId: participant.id,
-        participantName: participant.displayName,
-        isHost: participant.role === "host",
-        avatar: participant.avatar,
-        canScreenShare: participant.canScreenShare,
-        isMutedByHost: participant.isMutedByHost,
-        allowScreenShare: joinedRoom.settings.allowScreenShare,
-        allowChat: joinedRoom.settings.allowChat,
-      });
+      let livekitToken: string;
+      try {
+        livekitToken = await createLiveKitToken({
+          roomCode: joinedRoom.roomCode,
+          participantId: participant.id,
+          participantName: participant.displayName,
+          isHost: participant.role === "host",
+          avatar: participant.avatar,
+          canScreenShare: participant.canScreenShare,
+          isMutedByHost: participant.isMutedByHost,
+          allowScreenShare: joinedRoom.settings.allowScreenShare,
+          allowChat: joinedRoom.settings.allowChat,
+        });
+      } catch (tokenErr) {
+        // Participant row committed but no token: remove the participant
+        // instead of leaving an orphan holding a capacity slot and the
+        // display name until expiry.
+        await roomStore.leaveRoom(participant.id).catch((cleanupErr) => {
+          console.error("[API /join] orphan participant cleanup failed:", cleanupErr);
+        });
+        throw tokenErr;
+      }
 
       return json({
         room: {
@@ -94,6 +111,8 @@ export async function POST(
       });
     } catch (joinErr) {
       if (joinErr instanceof RoomPasswordError) {
+        // Only failures consume the per-room guessing budget.
+        await recordRoomJoinFailure(room.roomCode).catch(() => undefined);
         return apiError(joinErr.code, joinErr.message, 403);
       }
       if (joinErr instanceof DuplicateDisplayNameError) {

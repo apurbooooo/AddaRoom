@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Lock, LogIn, Loader2, AlertCircle, KeyRound } from "lucide-react";
+import { Users, Lock, LogIn, Loader2, AlertCircle, KeyRound, Eye, EyeOff } from "lucide-react";
 import type { RoomCapacity, RoomStatus } from "@/types";
 import { saveRoomSession } from "@/lib/session-storage";
 import { PreJoinPreview } from "@/components/pre-join-preview";
@@ -40,6 +40,7 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
   const [showPreview, setShowPreview] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [autoJoinCancelled, setAutoJoinCancelled] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const submittingRef = useRef(false);
   const roomCode =
     room.roomCode ??
@@ -55,7 +56,7 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
     e.preventDefault();
     const errors: { displayName?: string; password?: string } = {};
     if (!displayName.trim()) errors.displayName = "Display name is required.";
-    if (room.hasPassword && !password) {
+    if (room.hasPassword && !password.trim()) {
       errors.password = "This room requires a password — please enter it.";
     }
     setFieldErrors(errors);
@@ -87,7 +88,7 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
           body: JSON.stringify({
             displayName: displayName.trim(),
             avatar,
-            ...(room.hasPassword ? { password } : {}),
+            ...(room.hasPassword ? { password: password.trim() } : {}),
           }),
         },
         { onRetry: () => setRetrying(true) },
@@ -147,9 +148,10 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
         </p>
         <button
           onClick={() => setAutoJoinCancelled(true)}
-          className="mt-4 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold"
+          disabled={loading}
+          className="mt-4 min-h-11 px-4 py-2 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Change name / avatar
+          {loading ? "Joining…" : "Change name / avatar"}
         </button>
       </div>
     );
@@ -231,7 +233,7 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
                 }}
                 placeholder="Enter your name to join..."
                 maxLength={30}
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                className="min-h-11 min-w-0 flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
               <div className="flex-shrink-0" title="Selected avatar preview">
                 <AvatarPortrait avatarId={avatar} size={44} className="border border-[#2a2a2a]" />
@@ -254,10 +256,11 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
                 <KeyRound className="w-3 h-3" />
                 Room Password
               </label>
+              <div className="relative">
               <input
                 id="join-room-password"
                 autoComplete="current-password"
-                type="password"
+                type={showPassword ? "text" : "password"}
                 aria-required="true"
                 aria-invalid={fieldErrors.password ? true : undefined}
                 aria-describedby={fieldErrors.password ? "join-room-password-error" : undefined}
@@ -267,8 +270,18 @@ export function JoinRoomCard({ room, autoJoin = false }: JoinRoomCardProps) {
                   setFieldErrors((previous) => ({ ...previous, password: undefined }));
                 }}
                 placeholder="Enter room password..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+                className="min-h-11 w-full px-3.5 py-2.5 pr-11 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                className="absolute right-0 top-1/2 grid min-h-11 min-w-11 -translate-y-1/2 place-items-center rounded-xl text-gray-300 hover:text-white"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+              </div>
               {fieldErrors.password && (
                 <p id="join-room-password-error" role="alert" className="mt-1.5 text-xs text-rose-300">
                   {fieldErrors.password}

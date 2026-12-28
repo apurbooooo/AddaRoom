@@ -45,10 +45,11 @@ export function ToggleSwitch({
       title={title}
       disabled={disabled}
       onClick={onToggle}
-      className={`relative shrink-0 rounded-full border transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-black ${dims.track} ${track} ${
+      className={`grid min-h-11 min-w-11 shrink-0 place-items-center rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-black ${
         disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer active:scale-95"
       }`}
     >
+      <span aria-hidden className={`relative block rounded-full border transition-all duration-300 ${dims.track} ${track}`}>
       <span
         aria-hidden
         className={`absolute left-[2px] top-1/2 grid -translate-y-1/2 place-items-center rounded-full shadow-md transition-all duration-300 ${dims.knob} ${
@@ -70,6 +71,7 @@ export function ToggleSwitch({
         ) : (
           <X className={dims.icon} strokeWidth={3} />
         )}
+      </span>
       </span>
     </button>
   );

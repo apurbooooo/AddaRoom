@@ -4,6 +4,7 @@ import { ChatMessagePacket } from "@/types";
 import { Check, Copy, CornerDownRight, MessageSquare, Send, Smile, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
+import { loadChatDraft, saveChatDraft } from "@/lib/chat-draft";
 
 export const MAX_CHAT_MESSAGE_CHARS = 2000;
 const MAX_RENDERED_MESSAGES = 300;
@@ -50,13 +51,70 @@ export function ChatPanel({
     isEmbedded = false,
     className = "",
 }: ChatPanelProps) {
-    const [inputText, setInputText] = useState("");
-    const [replyingTo, setReplyingTo] = useState<ChatMessagePacket | null>(null);
+    // Draft + reply target persist in sessionStorage: the panel
+    // unmounts on close (mobile drawer / desktop sidebar), which used
+    // to discard an unsent message.
+    const [initialDraft] = useState(() =>
+        loadChatDraft(
+            typeof window !== "undefined" ? window.sessionStorage : null,
+            currentParticipantId,
+        ),
+    );
+    const [inputText, setInputText] = useState(initialDraft.text);
+    const [replyingTo, setReplyingTo] = useState<ChatMessagePacket | null>(
+        initialDraft.replyTo
+            ? {
+                  type: "chat",
+                  id: initialDraft.replyTo.id,
+                  senderId: initialDraft.replyTo.senderId,
+                  senderName: initialDraft.replyTo.senderName,
+                  avatar: "",
+                  text: initialDraft.replyTo.text,
+                  timestamp: 0,
+              }
+            : null,
+    );
+    useEffect(() => {
+        saveChatDraft(
+            typeof window !== "undefined" ? window.sessionStorage : null,
+            currentParticipantId,
+            {
+                text: inputText,
+                replyTo: replyingTo
+                    ? {
+                          id: replyingTo.id,
+                          senderId: replyingTo.senderId,
+                          senderName: replyingTo.senderName,
+                          text: replyingTo.text,
+                      }
+                    : null,
+            },
+        );
+    }, [inputText, replyingTo, currentParticipantId]);
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
     // Desktop-only copy affordances (hover button + custom context menu).
     const [isFinePointer, setIsFinePointer] = useState(false);
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
     const [copyMenu, setCopyMenu] = useState<{ x: number; y: number; message: ChatMessagePacket } | null>(null);
+    // Roving tabindex for Reply buttons: one tab stop for the whole
+    // message list (was ~2 invisible stops per message), ArrowUp/Down
+    // moves between messages' Reply buttons.
+    const [replyFocusId, setReplyFocusId] = useState<string | null>(null);
+    const renderedMessages = messages.slice(-MAX_RENDERED_MESSAGES);
+    const replyTabStopId =
+        replyFocusId && renderedMessages.some((m) => m.id === replyFocusId)
+            ? replyFocusId
+            : renderedMessages[renderedMessages.length - 1]?.id;
+    const onReplyKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        const buttons = Array.from(
+            scrollRef.current?.querySelectorAll<HTMLButtonElement>("[data-reply-button]") ?? [],
+        );
+        const index = buttons.indexOf(event.currentTarget);
+        const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
+        next?.focus();
+    };
     useEffect(() => {
         const query = window.matchMedia("(pointer: fine)");
         const update = () => setIsFinePointer(query.matches);
@@ -126,9 +184,20 @@ export function ChatPanel({
     }, [messages, isOpen, currentParticipantId]);
 
     // Typing: notify once when typing starts, then debounce the stop signal.
+    const autoGrow = (el: HTMLTextAreaElement | null) => {
+        if (!el) return;
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+    };
+    // Size the composer for a restored multi-line draft on open.
+    useEffect(() => {
+        if (isOpen) autoGrow(textareaRef.current);
+    }, [isOpen]);
+
     const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const value = e.target.value.slice(0, MAX_CHAT_MESSAGE_CHARS);
         setInputText(value);
+        autoGrow(e.target);
         if (!value.trim()) {
             stopTyping();
             return;
@@ -174,6 +243,7 @@ export function ChatPanel({
         setInputText(prev => (prev + emoji).slice(0, MAX_CHAT_MESSAGE_CHARS));
         setShowEmojiPicker(false);
         textareaRef.current?.focus();
+        requestAnimationFrame(() => autoGrow(textareaRef.current));
     };
 
     if (!isOpen) return null;
@@ -182,7 +252,7 @@ export function ChatPanel({
 
     const containerClasses = isEmbedded
         ? `chat-panel w-full h-full flex flex-col bg-[#0b0b0b] min-h-0 ${className}`
-        : `chat-panel fixed inset-y-0 right-0 z-40 w-full sm:w-96 max-sm:left-[max(0.5rem,env(safe-area-inset-left))] max-sm:right-[max(0.5rem,env(safe-area-inset-right))] max-sm:top-auto max-sm:bottom-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:h-[min(70dvh,34rem)] max-sm:w-auto max-sm:rounded-2xl bg-[#111111] border-l border-[#2a2a2a] flex flex-col shadow-2xl transition-all duration-300 ${className}`;
+        : `chat-panel fixed inset-y-0 right-0 z-[45] w-full sm:w-96 max-sm:left-[max(0.5rem,env(safe-area-inset-left))] max-sm:right-[max(0.5rem,env(safe-area-inset-right))] max-sm:top-auto max-sm:bottom-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:h-[min(70dvh,34rem)] max-sm:w-auto max-sm:rounded-2xl bg-[#111111] border-l border-[#2a2a2a] flex flex-col shadow-2xl transition-all duration-300 ${className}`;
 
     return (
         <div className={containerClasses}>
@@ -214,7 +284,7 @@ export function ChatPanel({
                         </p>
                     </div>
                 ) : (
-                    messages.slice(-MAX_RENDERED_MESSAGES).map(msg => {
+                    renderedMessages.map(msg => {
                         const isMe = msg.senderId === currentParticipantId;
                         const timeStr = new Date(msg.timestamp).toLocaleTimeString([], {
                             hour: "2-digit",
@@ -266,9 +336,10 @@ export function ChatPanel({
                                             {isFinePointer && (
                                                 <button
                                                     onClick={() => copyMessage(msg)}
+                                                    tabIndex={-1}
                                                     aria-label="Copy message"
                                                     title="Copy message"
-                                                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute -bottom-5 left-1 px-1.5 py-0.5 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-400 hover:text-white transition-opacity flex items-center gap-1"
+                                                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 absolute -bottom-5 left-1 min-h-8 px-2 py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition-opacity flex items-center gap-1"
                                                 >
                                                     {copiedMessageId === msg.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                                                     {copiedMessageId === msg.id ? "Copied" : "Copy"}
@@ -276,9 +347,13 @@ export function ChatPanel({
                                             )}
                                             {/* Reply button on hover */}
                                             <button
-                                                onClick={() => setReplyingTo(msg)}
+                                                onClick={() => { setReplyingTo(msg); textareaRef.current?.focus(); }}
+                                                data-reply-button
+                                                tabIndex={msg.id === replyTabStopId ? 0 : -1}
+                                                onFocus={() => setReplyFocusId(msg.id)}
+                                                onKeyDown={onReplyKeyDown}
                                                 aria-label={`Reply to ${msg.senderName}`}
-                                                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100 absolute -bottom-5 right-1 px-1.5 py-0.5 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-400 hover:text-white transition-opacity"
+                                                className={`absolute -bottom-5 right-1 min-h-8 px-2 py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition-opacity ${isFinePointer ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" : "opacity-100"}`}
                                             >
                                                 Reply
                                             </button>
@@ -325,7 +400,7 @@ export function ChatPanel({
                             type="button"
                             aria-label={`Insert emoji ${e}`}
                             onClick={() => addEmoji(e)}
-                            className="text-lg p-1.5 rounded-lg hover:bg-slate-800 transition-transform active:scale-125"
+                            className="grid min-h-11 min-w-11 place-items-center text-lg p-1.5 rounded-lg hover:bg-slate-800 transition-transform active:scale-125"
                         >
                             {e}
                         </button>
@@ -373,7 +448,7 @@ export function ChatPanel({
                         onChange={handleInputChange}
                         onKeyDown={handleKeyDown}
                         placeholder="Send message to room..."
-                        className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none resize-none max-h-28 py-1.5"
+                        className="flex-1 min-w-0 overflow-y-auto bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none resize-none max-h-28 py-1.5"
                     />
 
                     <button
@@ -387,8 +462,15 @@ export function ChatPanel({
                     </button>
                 </div>
                 <div className="mt-1 flex justify-end">
-                    <span className={`text-[10px] ${inputText.length >= MAX_CHAT_MESSAGE_CHARS ? "text-rose-300" : "text-slate-300"}`} aria-live="polite">
+                    <span aria-hidden="true" className={`text-[10px] ${inputText.length >= MAX_CHAT_MESSAGE_CHARS ? "text-rose-300" : "text-slate-300"}`}>
                         {inputText.length}/{MAX_CHAT_MESSAGE_CHARS}
+                    </span>
+                    <span className="sr-only" role="status">
+                        {inputText.length >= MAX_CHAT_MESSAGE_CHARS
+                            ? "Message length limit reached"
+                            : inputText.length >= MAX_CHAT_MESSAGE_CHARS - 100
+                              ? `${MAX_CHAT_MESSAGE_CHARS - inputText.length} characters remaining`
+                              : ""}
                     </span>
                 </div>
             </div>

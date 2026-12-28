@@ -45,7 +45,7 @@ interface ScreenShareStageProps {
     isMicEnabled?: boolean;
     onToggleMic?: () => void;
     onLeaveRoom?: () => void;
-    /** Anyone (incl. self) speaking on mic — drives voice ducking. */
+    /** Remote human speaking on a live mic — drives voice ducking. */
     anyoneSpeaking?: boolean;
     /** Viewers currently zoomed into this share (shown to the sharer). */
     zoomers?: ZoomerPresence[];
@@ -728,7 +728,7 @@ export function ScreenShareStage({
 
             {additionalSharerNames.length > 0 && (
                 <p role="status" className="absolute left-3 top-16 z-40 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100">
-                    Only the first screen share is shown. Also sharing: {additionalSharerNames.join(", ")}.
+                    Only the first screen share is shown — you can still hear the others. Also sharing: {additionalSharerNames.join(", ")}.
                 </p>
             )}
             {!isLocal && zoomedIn && zoomBadgeVisible && (

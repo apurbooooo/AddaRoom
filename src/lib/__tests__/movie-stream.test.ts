@@ -13,10 +13,11 @@ describe("ffmpeg movie command", () => {
   it("builds the basic realtime H.264/AAC RTMP command", () => {
     const command = buildFfmpegMovieCommand(base);
     expect(command).toContain("ffmpeg -re");
-    expect(command).toContain('-i "movie.mkv"');
+    expect(command).toContain("-i 'movie.mkv'");
     expect(command).toContain("-map 0:v:0");
     expect(command).toContain("-map 0:a:0?");
-    expect(command).toContain("scale='min(1920,iw)':'min(1080,ih)'");
+    // Single-quote shell quoting escapes the filter's own quotes.
+    expect(command).toContain("scale='\\''min(1920,iw)'\\'':'\\''min(1080,ih)'\\''");
     expect(command).toContain("force_original_aspect_ratio=decrease");
     expect(command).toContain("-c:v libx264");
     expect(command).toContain("-preset veryfast");
@@ -25,12 +26,12 @@ describe("ffmpeg movie command", () => {
     expect(command).toContain("-c:a aac");
     expect(command).toContain("-b:a 160k");
     expect(command).toContain("-ac 2");
-    expect(command.endsWith('-f flv "rtmps://ingress.example.test/x/secret-key"')).toBe(true);
+    expect(command.endsWith("-f flv 'rtmps://ingress.example.test/x/secret-key'")).toBe(true);
   });
 
   it("does not double the slash when the RTMP URL ends with one", () => {
     const command = buildFfmpegMovieCommand({ ...base, rtmpUrl: "rtmps://ingress.example.test/x/" });
-    expect(command).toContain('"rtmps://ingress.example.test/x/secret-key"');
+    expect(command).toContain("'rtmps://ingress.example.test/x/secret-key'");
     expect(command).not.toContain("x//secret-key");
   });
 
@@ -50,22 +51,46 @@ describe("ffmpeg movie command", () => {
   });
 
   it("burns in subtitles with ffmpeg-level escaping", () => {
+    expect(escapeSubtitleFilename("a:b'c")).toBe("a\\:b'\\\\\\''c");
+    // Commas/semicolons/brackets split the filterchain if unescaped.
+    expect(escapeSubtitleFilename("a,b;c[d].mkv")).toBe("a\\,b\\;c\\[d\\].mkv");
+    // Windows paths: backslashes doubled, drive colon escaped.
+    expect(escapeSubtitleFilename("C:\\Movies\\film, part 1.mkv")).toBe(
+      "C\\:\\\\Movies\\\\film\\, part 1.mkv",
+    );
     const command = buildFfmpegMovieCommand({
       ...base,
-      filename: "/movies/it's a film.mkv",
+      filename: "/movies/it's a film, part 1.mkv",
       burnSubtitles: true,
       subtitleIndex: 1,
     });
-    // In the shell-quoted command the backslash is doubled; the shell
-    // passes subtitles='/movies/it\'s a film.mkv' to ffmpeg.
-    expect(command).toContain("subtitles='/movies/it\\\\'s a film.mkv':si=1");
-    expect(escapeSubtitleFilename("a:b'c")).toBe("a\\:b\\'c");
+    expect(command).toContain("film\\, part 1.mkv");
+    expect(command).toContain(":si=1");
   });
 
-  it("shell-quotes filenames with spaces and quotes", () => {
-    const command = buildFfmpegMovieCommand({ ...base, filename: 'my "movie" $HOME.mkv' });
-    expect(command).toContain('-i "my \\"movie\\" \\$HOME.mkv"');
-    expect(shellQuote("plain.mkv")).toBe('"plain.mkv"');
+  it("shell-quotes filenames with spaces and quotes (posix)", () => {
+    const command = buildFfmpegMovieCommand({ ...base, filename: 'my "movie" $HOME `x`.mkv' });
+    // Inside single quotes $ and backtick are literal in bash/zsh.
+    expect(command).toContain("-i 'my \"movie\" $HOME `x`.mkv'");
+    expect(shellQuote("plain.mkv")).toBe("'plain.mkv'");
+    expect(shellQuote("it's.mkv")).toBe("'it'\\''s.mkv'");
+  });
+
+  it("quotes for PowerShell without backslash escapes", () => {
+    // PowerShell: single quotes are literal except '' for a quote;
+    // $ and backtick must NOT be backslash-escaped (backslash is
+    // literal there and $ would still expand in double quotes).
+    expect(shellQuote("C:\\My $movie `x`.mkv", "powershell")).toBe("'C:\\My $movie `x`.mkv'");
+    expect(shellQuote("it's.mkv", "powershell")).toBe("'it''s.mkv'");
+    const command = buildFfmpegMovieCommand({
+      ...base,
+      filename: "C:\\Movies\\it's $here.mkv",
+      shell: "powershell",
+      burnSubtitles: true,
+    });
+    expect(command).toContain("-i 'C:\\Movies\\it''s $here.mkv'");
+    expect(command).not.toContain("\\$");
+    expect(command).not.toContain('\"');
   });
 });
 

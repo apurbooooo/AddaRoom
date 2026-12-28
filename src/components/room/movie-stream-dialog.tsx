@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, Copy, Check, Loader2, Square, X, AlertCircle, ShieldAlert } from "lucide-react";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
-import { buildFfmpegMovieCommand, isValidStartAt, type MovieStreamStatus } from "@/lib/movie-stream";
+import { buildFfmpegMovieCommand, isValidStartAt, type FfmpegShell, type MovieStreamStatus } from "@/lib/movie-stream";
 import { fetchWithTimeout, MUTATION_TIMEOUT_MS, POLL_TIMEOUT_MS } from "@/lib/fetch-with-timeout";
 
 interface MovieStreamDialogProps {
@@ -46,6 +46,10 @@ export function MovieStreamDialog({
   const [subtitleIndex, setSubtitleIndex] = useState(0);
   const [startAt, setStartAt] = useState("");
   const [audioTrackIndex, setAudioTrackIndex] = useState(0);
+  // Quoting differs per shell; default to PowerShell on Windows.
+  const [shell, setShell] = useState<FfmpegShell>(() =>
+    typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent) ? "powershell" : "posix",
+  );
   const modal = useModalDialog(isOpen, onClose);
   const busyRef = useRef(false);
 
@@ -145,6 +149,7 @@ export function MovieStreamDialog({
           subtitleIndex,
           startAt: startAtInvalid ? "" : startAt,
           audioTrackIndex,
+          shell,
         })
       : null;
 
@@ -268,6 +273,17 @@ export function MovieStreamDialog({
                   <option value={3}>Fourth audio track</option>
                 </select>
               </label>
+              <label className="block text-gray-300">
+                Terminal
+                <select
+                  value={shell}
+                  onChange={(event) => setShell(event.target.value as FfmpegShell)}
+                  className="mt-1 w-full rounded-lg border border-[#333] bg-black px-2.5 py-2 text-xs text-white outline-none focus:border-brand"
+                >
+                  <option value="powershell">Windows PowerShell</option>
+                  <option value="posix">macOS / Linux terminal</option>
+                </select>
+              </label>
               <label className="flex items-center gap-2 text-gray-300">
                 <input
                   type="checkbox"
@@ -353,7 +369,7 @@ export function MovieStreamDialog({
             <span className="font-mono">h264_qsv</span> (Intel) — and drop{" "}
             <span className="font-mono">-preset veryfast</span>.
           </p>
-          <p>Windows: the same command works in PowerShell; use your full file path in quotes.</p>
+          <p>Windows: pick “Windows PowerShell” above so the command is quoted for PowerShell, and use your full file path.</p>
         </div>
       </div>
     </div>

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/rate-limit", () => ({
-  checkEndpointRateLimit: vi.fn().mockResolvedValue(true),
-  checkRoomJoinAttemptLimit: vi.fn().mockResolvedValue(true),
+  checkEndpointRateLimit: vi.fn().mockResolvedValue({ allowed: true, retryAfterSeconds: 0 }),
+  checkRoomJoinAttemptLimit: vi.fn().mockResolvedValue({ allowed: true, retryAfterSeconds: 0 }),
+  recordRoomJoinFailure: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("room validation API routes", () => {

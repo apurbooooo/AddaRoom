@@ -35,6 +35,7 @@ import { screenShareSupport } from "@/lib/mobile-support";
 import { ShareQualityPicker } from "@/components/media/share-quality-picker";
 import type { KrispState } from "@/hooks/use-noise-filter";
 import { ToggleSwitch } from "@/components/ui/switch";
+import { hasOpenModal, useModalDialog } from "@/components/ui/use-modal-dialog";
 import { Bell, Mic as MicIcon } from "lucide-react";
 
 interface RoomControlBarProps {
@@ -261,9 +262,15 @@ export function RoomControlBar({
     if (showAudioSettings || showMobileMore) onPreloadKrisp?.();
   }, [showAudioSettings, showMobileMore, onPreloadKrisp]);
 
+  // Mobile "More" sheet is a modal: register for focus trap/Escape
+  // stacking so it behaves like the other dialogs.
+  const mobileMoreModal = useModalDialog(showMobileMore, () => setShowMobileMore(false));
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A modal above the bar owns Escape; don't close popovers behind it.
+      if (hasOpenModal()) return;
       setShowReactions(false);
       setShowQualityMenu(false);
       setShowAudioSettings(false);
@@ -312,8 +319,9 @@ export function RoomControlBar({
         anchorRefs={[reactionsDesktopRef, reactionsMobileRef]}
         onClose={() => setShowReactions(false)}
         align="center"
+        width={392}
         ariaLabel="Reactions"
-        className="flex items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md"
+        className="flex flex-wrap items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md"
       >
           {reactionsList.map((emoji) => (
             <button
@@ -387,7 +395,7 @@ export function RoomControlBar({
             </p>
             <button
               onClick={() => setShowAudioSettings(false)}
-              className="p-1 rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
+              className="grid min-h-11 min-w-11 place-items-center rounded-lg text-gray-300 hover:text-white hover:bg-[#1a1a1a] transition-colors"
               aria-label="Close audio settings"
             >
               <X className="w-4 h-4" />
@@ -427,7 +435,7 @@ export function RoomControlBar({
                   aria-label="Input device"
                   value={selectedMicId}
                   onChange={(event) => onSelectMicrophone(event.target.value)}
-                  className="w-full rounded-lg border border-[#333] bg-[#151515] px-2 py-1.5 text-xs text-white outline-none focus:border-brand"
+                  className="min-h-11 w-full rounded-lg border border-[#333] bg-[#151515] px-2 py-1.5 text-xs text-white outline-none focus:border-brand"
                 >
                   <option value="">System default</option>
                   {microphoneDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${device.deviceId.slice(0, 6)}`}</option>)}
@@ -488,10 +496,10 @@ export function RoomControlBar({
                         {"AI could not start — browser noise cancellation is on. Tap Retry for AI."}
                       </p>
                       <div className="mt-1.5 flex gap-2">
-                        <button type="button" onClick={() => onRetryKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[30px]">
+                        <button type="button" onClick={() => onRetryKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-brand text-black hover:bg-cyan-300 transition-colors min-h-[44px]">
                           Retry
                         </button>
-                        <button type="button" onClick={() => onToggleKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#333] transition-colors min-h-[30px]">
+                        <button type="button" onClick={() => onToggleKrisp?.()} className="px-3 py-1 rounded-lg text-[11px] font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#333] transition-colors min-h-[44px]">
                           Turn off
                         </button>
                       </div>
@@ -641,7 +649,7 @@ noiseCancellationOn
             aria-label={noiseCancellationOn ? "Noise cancellation on" : "Noise cancellation off"}
           >
             {noiseCancellationOn ? <Sparkles className="w-5 h-5 text-brand" /> : <EarOff className="w-5 h-5" />}
-            <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">{noiseCancellationOn ? "Quiet ✓" : "Quiet"}</span>
+            <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">{noiseCancellationOn ? "Quiet on" : "Quiet off"}</span>
           </button>
 
           {/* Mic */}
@@ -682,7 +690,7 @@ noiseCancellationOn
             {onFlipCamera && isVideoEnabled && (
               <button
                 onClick={onFlipCamera}
-                className="px-2 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 min-h-[48px] min-w-[36px] flex items-center justify-center"
+                className="px-2 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 min-h-[48px] min-w-[44px] flex items-center justify-center"
                 title="Flip Camera"
                 aria-label="Flip camera"
               >
@@ -710,7 +718,7 @@ noiseCancellationOn
             <button
               ref={qualityButtonRef}
               onClick={() => setShowQualityMenu((prev) => !prev)}
-              className={`px-1.5 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md min-h-[48px] flex items-center justify-center ${
+              className={`px-1.5 py-3 rounded-r-2xl border-l border-[#2a2a2a] shadow-md min-h-[48px] min-w-[44px] flex items-center justify-center ${
                 isScreenSharing
                   ? "bg-cyan-200 hover:bg-cyan-100 text-slate-950"
                   : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-300"
@@ -786,7 +794,7 @@ noiseCancellationOn
         <button
           onClick={onToggleMic}
           disabled={!isMicAllowed && !isMicEnabled}
-          className={`min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
+          className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
             isMicEnabled
               ? "bg-[#1a1a1a] text-white border border-[#2a2a2a] active:bg-[#252525]"
               : "bg-rose-600 text-white active:bg-rose-700"
@@ -801,7 +809,7 @@ noiseCancellationOn
         <div className="relative flex items-center flex-shrink-0">
           <button
             onClick={onToggleVideo}
-            className={`min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl flex items-center justify-center transition-all shadow-md ${
+            className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all shadow-md ${
               isVideoEnabled
                 ? "bg-[#1a1a1a] text-white border border-[#2a2a2a] active:bg-[#252525]"
                 : "bg-rose-600 text-white active:bg-rose-700"
@@ -826,7 +834,7 @@ noiseCancellationOn
         {/* 3. Chat */}
         <button
           onClick={onToggleChat}
-          className={`relative min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
+          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
             isChatOpen
               ? "bg-brand text-black"
               : "bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] active:bg-[#252525]"
@@ -846,7 +854,7 @@ noiseCancellationOn
         <button
           ref={reactionsMobileRef}
           onClick={() => setShowReactions((prev) => !prev)}
-          className={`relative min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl flex items-center justify-center transition-colors flex-shrink-0 shadow-md ${
+          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-colors flex-shrink-0 shadow-md ${
             showReactions
               ? "bg-[#252525] border-brand/50 text-white"
               : "bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] active:bg-[#252525]"
@@ -866,7 +874,7 @@ noiseCancellationOn
         {/* 5. More Options ("...") */}
         <button
           onClick={() => setShowMobileMore(true)}
-          className="relative min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] flex items-center justify-center transition-colors flex-shrink-0 shadow-md active:bg-[#252525]"
+          className="relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] flex items-center justify-center transition-colors flex-shrink-0 shadow-md active:bg-[#252525]"
           title="More room options"
           aria-label="More room options"
         >
@@ -879,7 +887,7 @@ noiseCancellationOn
         {/* 6. Leave Room */}
         <button
           onClick={onLeaveRoom}
-          className="min-w-11 min-h-11 w-11 h-11 xs:w-12 xs:h-12 rounded-2xl bg-rose-600/25 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white flex items-center justify-center transition-all shadow-md flex-shrink-0 active:scale-95"
+          className="min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl bg-rose-600/25 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white flex items-center justify-center transition-all shadow-md flex-shrink-0 active:scale-95"
           title="Leave room"
           aria-label="Leave room"
         >
@@ -898,9 +906,10 @@ noiseCancellationOn
           <button
             className="absolute inset-0 w-full h-full cursor-default"
             aria-label="Close options"
+            tabIndex={-1}
             onClick={() => setShowMobileMore(false)}
           />
-          <section className="relative z-10 w-full max-h-[85dvh] rounded-t-3xl border border-[#292929] border-b-0 bg-[#0e0e0e] flex flex-col overflow-hidden pb-[calc(1.5rem+env(safe-area-inset-bottom))] safe-area-sheet shadow-2xl">
+          <section ref={mobileMoreModal.dialogRef} {...mobileMoreModal.dialogProps} aria-label="More room options" className="relative z-10 w-full max-h-[85dvh] rounded-t-3xl border border-[#292929] border-b-0 bg-[#0e0e0e] flex flex-col overflow-hidden pb-[calc(1.5rem+env(safe-area-inset-bottom))] safe-area-sheet shadow-2xl">
             {/* Header */}
             <div className="h-14 px-4 flex items-center justify-between border-b border-[#222] flex-shrink-0 bg-[#121212]">
               <div className="flex items-center gap-2">
@@ -910,7 +919,7 @@ noiseCancellationOn
               </div>
               <button
                 onClick={() => setShowMobileMore(false)}
-                className="min-w-10 min-h-10 grid place-items-center rounded-xl text-gray-300 hover:text-white hover:bg-[#1a1a1a]"
+                className="min-w-11 min-h-11 grid place-items-center rounded-xl text-gray-300 hover:text-white hover:bg-[#1a1a1a]"
                 aria-label="Close menu"
               >
                 <X className="w-5 h-5" />
@@ -955,14 +964,14 @@ noiseCancellationOn
                     <button
                       type="button"
                       onClick={() => onRetryKrisp?.()}
-                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-brand text-black min-h-[38px]"
+                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-brand text-black min-h-[44px]"
                     >
                       Retry AI
                     </button>
                     <button
                       type="button"
                       onClick={() => onToggleKrisp?.()}
-                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-[#1a1a1a] text-gray-200 border border-[#333] min-h-[38px]"
+                      className="flex-1 px-3 py-2 rounded-xl text-xs font-bold bg-[#1a1a1a] text-gray-200 border border-[#333] min-h-[44px]"
                     >
                       Turn off
                     </button>
@@ -999,7 +1008,7 @@ noiseCancellationOn
                       handleScreenShareClick();
                     }}
                     disabled={!isScreenShareAllowed && !isScreenSharing}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[38px] ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all min-h-[44px] ${
                       isScreenSharing
                         ? "bg-brand text-black font-extrabold"
                         : "bg-[#1a1a1a] text-gray-200 border border-[#333]"

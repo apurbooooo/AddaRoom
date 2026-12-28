@@ -49,6 +49,23 @@ export async function POST(
     if (room.status === "ended") {
       return apiError("ROOM_ENDED", "This room has ended.", 410);
     }
+    if (room.expiresAt.getTime() <= Date.now()) {
+      return apiError("ROOM_EXPIRED", "This room has expired.", 410);
+    }
+
+    // Re-verify host immediately before minting/revoking a stream key:
+    // ingress creation is not a DB transaction, so shrink the TOCTOU window
+    // between route auth and the LiveKit call (a just-demoted host must not
+    // be able to create a fresh key).
+    if (parsed.data.action !== "status") {
+      const recheck = await authenticateParticipant(
+        room,
+        parsed.data.participantId,
+        parsed.data.sessionSecret,
+        { hostOnly: true, hostMessage: "Only the room host can stream a movie file" },
+      );
+      if ("response" in recheck) return recheck.response;
+    }
 
     try {
       switch (parsed.data.action) {

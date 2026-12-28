@@ -118,7 +118,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .site-nav { position: relative; z-index: 40; padding-top: var(--safe-top); border-bottom: 1px solid var(--line); background: rgba(7,10,18,.78); backdrop-filter: blur(20px); }
 .site-nav__inner { max-width: 1240px; min-height: 76px; margin: 0 auto; padding: 0 max(28px, var(--safe-right)) 0 max(28px, var(--safe-left)); display: flex; align-items: center; justify-content: space-between; }
-.nav-link { padding: 10px 12px; color: var(--text-secondary); font-size: 13px; font-weight: 600; transition: color .2s ease; }.nav-link:hover { color: var(--text); }
+.nav-link { min-height: 44px; padding: 10px 12px; color: var(--text-secondary); font-size: 13px; font-weight: 600; transition: color .2s ease; }.nav-link:hover { color: var(--text); }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; border: 1px solid transparent; border-radius: 13px; font-size: 13px; font-weight: 700; transition: transform .2s ease, background .2s ease, border-color .2s ease, box-shadow .2s ease; }
 .button:hover { transform: translateY(-2px); }.button:active { transform: translateY(0) scale(.985); }.button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .button--primary { color: #070a12; background: var(--brand-gradient); box-shadow: var(--cyan-glow),var(--violet-glow); }.button--primary:hover { filter: brightness(1.1); box-shadow: 0 14px 38px rgb(var(--brand-primary-rgb) / .18),0 10px 34px rgb(var(--brand-secondary-rgb) / .16); }
@@ -240,3 +240,70 @@ html.addaroom-pseudo-fullscreen .room-shell { position: fixed; inset: 0; z-index
 @keyframes qr-scanline { 0%, 100% { top: 8%; } 50% { top: 90%; } }
 .qr-scanline { animation: qr-scanline 2.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .qr-scanline { animation: none; top: 50%; } }
+
+/* ---- Enter animations (tailwindcss-animate-compatible subset) ----
+   The app uses animate-in/fade-in/slide-in and zoom-in classes but the
+   plugin was never installed, so every dialog/toast/bubble popped in
+   with no animation. These utilities implement the same contract:
+   modifier classes set --enter-* vars, .animate-in runs the keyframe.
+   duration-* is transition-duration in Tailwind, so map the durations
+   actually used onto animation-duration explicitly. */
+@keyframes enter {
+  from {
+    opacity: var(--enter-opacity, 1);
+    transform: translate3d(var(--enter-translate-x, 0), var(--enter-translate-y, 0), 0)
+      scale3d(var(--enter-scale, 1), var(--enter-scale, 1), 1);
+  }
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.animate-in { animation-name: enter; animation-duration: 200ms; animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); animation-fill-mode: both; }
+.animate-in.duration-100 { animation-duration: 100ms; }
+.animate-in.duration-150 { animation-duration: 150ms; }
+.animate-in.duration-200 { animation-duration: 200ms; }
+.animate-in.duration-300 { animation-duration: 300ms; }
+.animate-in.duration-500 { animation-duration: 500ms; }
+.fade-in { --enter-opacity: 0; }
+.zoom-in-95 { --enter-scale: 0.95; }
+.zoom-in-90 { --enter-scale: 0.9; }
+.slide-in-from-bottom-2 { --enter-translate-y: 0.5rem; }
+.slide-in-from-bottom-4 { --enter-translate-y: 1rem; }
+.slide-in-from-top-2 { --enter-translate-y: -0.5rem; }
+.slide-in-from-left-2 { --enter-translate-x: -0.5rem; }
+.slide-in-from-right-2 { --enter-translate-x: 0.5rem; }
+.slide-in-from-right-5 { --enter-translate-x: 1.25rem; }
+@media (prefers-reduced-motion: reduce) { .animate-in { animation: none; } }
+
+/* Header menu opens downward from its button: origin/entrance must be
+   top-right, not the bottom-center used by control-bar popovers that
+   open upward. */
+@keyframes popover-in-below {
+  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.room-header .popover-in { animation-name: popover-in-below !important; transform-origin: top right; }
+@media (prefers-reduced-motion: reduce) { .room-header .popover-in { animation: none !important; } }
+
+/* Thin scrollbar utility (was a dead class from an uninstalled plugin). */
+.scrollbar-thin { scrollbar-width: thin; }
+.scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+
+/* Contrast: gray-500/600 small text on the near-black surfaces measured
+   4.34:1 / 2.65:1. Lift both to gray-400 (#9ca3af, ~7:1 on #070a12)
+   everywhere, including surfaces owned by other components. */
+.text-gray-500, .text-gray-600, .text-zinc-500 { color: #9ca3af; }
+
+/* Mobile room header: 44px targets, reconnect indicator visible (icon
+   only; its label span stays hidden below sm), tighter gaps so the
+   room title keeps usable width at 320px. */
+.room-header button { min-width: 44px; min-height: 44px; }
+.room-header a { min-height: 44px; }
+@media (max-width: 639px) {
+  .room-header { gap: 0.25rem; }
+  .room-header > div { gap: 0.25rem !important; }
+  .room-header div.hidden.animate-pulse { display: flex; }
+  .room-header span.truncate { max-width: none; min-width: 0; }
+  .code-modal__close { width: 44px; height: 44px; }
+}
+
+/* Range inputs: 44px-tall hit area, 6px visual track. */
+.compact-range { height: 44px; background-size: 100% 6px; background-position: center; background-repeat: no-repeat; }

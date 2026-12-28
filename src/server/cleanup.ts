@@ -1,5 +1,6 @@
 import { roomStore } from "@/server/db";
 import { mediaQueueStore } from "@/server/db/media-queue-store";
+import { deleteMovieIngressBestEffort } from "@/server/livekit";
 
 /**
  * Opportunistic purge of expired rooms/participants/queue rows/rate-limit
@@ -21,6 +22,14 @@ export async function maybePurgeExpired(now = Date.now()): Promise<void> {
       const purgedCodes = await roomStore.purgeExpired(new Date(now));
       if (purgedCodes.length > 0) {
         await mediaQueueStore.purgeRooms(purgedCodes);
+        // Revoke movie-stream keys of expired rooms too (host leave/
+        // transfer/end already revoke; expiry previously left keys live).
+        // Bounded batches so one purge cannot fan out unboundedly.
+        for (let i = 0; i < purgedCodes.length; i += 5) {
+          await Promise.all(
+            purgedCodes.slice(i, i + 5).map((code) => deleteMovieIngressBestEffort(code)),
+          );
+        }
       }
     } catch (err) {
       console.warn("[cleanup] opportunistic purge failed:", err instanceof Error ? err.message : err);

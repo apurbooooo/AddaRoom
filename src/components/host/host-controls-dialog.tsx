@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Lock, Unlock, ShieldAlert, UserMinus, Crown, Edit3, X, Check, Activity, Clock, KeyRound, KeySquare, Loader2, Mic, MicOff, Monitor, MonitorOff, Clapperboard } from "lucide-react";
+import { Lock, Unlock, ShieldAlert, UserMinus, Crown, Edit3, X, Check, Activity, Clock, KeyRound, KeySquare, Loader2, Mic, MicOff, Monitor, MonitorOff, Clapperboard, Eye, EyeOff } from "lucide-react";
 import { PublicParticipant } from "@/types";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
@@ -63,7 +63,17 @@ export function HostControlsDialog({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
   const [confirmTransferId, setConfirmTransferId] = useState<string | null>(null);
-  const modal = useModalDialog(isOpen, onClose);
+  const [showPassword, setShowPassword] = useState(false);
+  // Escape first cancels an open inline confirm (kick/transfer/end)
+  // instead of closing the whole dialog underneath it.
+  const modal = useModalDialog(isOpen, onClose, {
+    onEscape: () => {
+      if (confirmKickId) { setConfirmKickId(null); return true; }
+      if (confirmTransferId) { setConfirmTransferId(null); return true; }
+      if (showEndConfirm) { setShowEndConfirm(false); return true; }
+      return false;
+    },
+  });
 
   // Resync the title field whenever the dialog opens or the title changes
   // underneath it, so a stale value (e.g. the room code) is never saved.
@@ -76,6 +86,7 @@ export function HostControlsDialog({
       setConfirmTransferId(null);
       setFeedback(null);
       setPasswordError(null);
+      setShowPassword(false);
     }
   }, [isOpen, roomTitle]);
 
@@ -230,18 +241,19 @@ export function HostControlsDialog({
             <div className="flex items-center gap-2 mt-1">
               <input
                 id="host-room-title"
+                autoFocus
                 autoComplete="off"
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                maxLength={50}
-                className="flex-1 px-3 py-1.5 rounded-lg bg-[#111111] border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand"
+                maxLength={60}
+                className="min-h-11 min-w-0 flex-1 px-3 py-1.5 rounded-lg bg-[#111111] border border-[#2a2a2a] text-xs text-white focus:outline-none focus:border-brand"
               />
               <button
                 aria-label="Save room title"
                 onClick={handleSaveTitle}
                 disabled={loadingAction === "title"}
-                className="p-2 rounded-lg bg-brand hover:bg-cyan-300 text-black"
+                className="grid min-h-11 min-w-11 place-items-center rounded-lg bg-brand hover:bg-cyan-300 text-black"
               >
                 <Check className="w-4 h-4" />
               </button>
@@ -251,7 +263,7 @@ export function HostControlsDialog({
               <span className="text-sm font-bold text-white">{roomTitle}</span>
               <button
                 onClick={() => setEditingTitle(true)}
-                className="flex items-center gap-1 text-xs text-brand hover:text-cyan-300"
+                className="flex min-h-11 items-center gap-1 px-2 text-xs text-brand hover:text-cyan-300"
               >
                 <Edit3 className="w-3.5 h-3.5" /> Edit
               </button>
@@ -277,7 +289,7 @@ export function HostControlsDialog({
           <button
             onClick={handleToggleLock}
             disabled={loadingAction === "lock"}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
               isLocked
                 ? "bg-emerald-600 hover:bg-emerald-500 text-white"
                 : "bg-rose-600/80 hover:bg-rose-600 text-white"
@@ -293,11 +305,12 @@ export function HostControlsDialog({
             <KeyRound className="w-3.5 h-3.5 text-brand" />
             <label htmlFor="host-room-password" className="text-xs font-semibold text-gray-300">Room Password</label>
           </div>
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <div className="relative min-w-0 flex-1 basis-44">
             <input
               id="host-room-password"
               autoComplete="new-password"
-              type="password"
+              type={showPassword ? "text" : "password"}
               value={newPassword}
               aria-invalid={passwordError ? true : undefined}
               aria-describedby={passwordError ? "host-room-password-error" : undefined}
@@ -306,8 +319,18 @@ export function HostControlsDialog({
                 setPasswordError(null);
               }}
               placeholder="Enter new password..."
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
+              className="min-h-11 w-full px-3.5 py-2.5 pr-11 rounded-xl bg-black border border-[#2a2a2a] text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand transition-colors"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((visible) => !visible)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              className="absolute right-0 top-1/2 grid min-h-11 min-w-11 -translate-y-1/2 place-items-center rounded-xl text-gray-300 hover:text-white"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+            </div>
             <button
               onClick={handleSetPassword}
               disabled={!newPassword.trim() || loadingAction === "setPassword"}
@@ -439,7 +462,7 @@ export function HostControlsDialog({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <AvatarPortrait avatarId={p.avatar || p.id} size={28} />
-                    <span className="min-w-0 font-semibold text-gray-200 truncate" title={p.displayName}>{p.displayName}</span>
+                    <span className="min-w-0 font-semibold text-gray-200 break-words" title={p.displayName}>{p.displayName}</span>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -487,14 +510,14 @@ export function HostControlsDialog({
                     <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2" role="alert">
                       <span className="text-[11px] text-violet-100">Transfer host privileges to {p.displayName}? You will become a regular participant.</span>
                       <button onClick={() => handleTransfer(p.id)} disabled={loadingAction === `transfer_${p.id}`} className="min-h-11 rounded-lg bg-violet-600 px-3 text-[11px] font-bold text-white disabled:opacity-50">Confirm transfer</button>
-                      <button onClick={() => setConfirmTransferId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
+                      <button autoFocus onClick={() => setConfirmTransferId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
                     </div>
                   )}
                   {confirmKickId === p.id && (
                     <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2" role="alert">
                       <span className="text-[11px] text-rose-100">Remove {p.displayName} from the room?</span>
                       <button onClick={() => handleKick(p.id)} disabled={loadingAction === `kick_${p.id}`} className="min-h-11 rounded-lg bg-rose-600 px-3 text-[11px] font-bold text-white disabled:opacity-50">Confirm remove</button>
-                      <button onClick={() => setConfirmKickId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
+                      <button autoFocus onClick={() => setConfirmKickId(null)} className="min-h-11 rounded-lg bg-[#1a1a1a] px-3 text-[11px] text-gray-200">Cancel</button>
                     </div>
                   )}
                 </div>
@@ -518,13 +541,14 @@ export function HostControlsDialog({
               <button
                 onClick={handleEndRoom}
                 disabled={loadingAction === "end"}
-                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors"
+                className="min-h-11 flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors"
               >
                 Confirm End Room
               </button>
               <button
+                autoFocus
                 onClick={() => setShowEndConfirm(false)}
-                className="px-3 py-2 rounded-xl bg-[#1a1a1a] text-gray-300 text-xs hover:bg-[#2a2a2a] transition-colors"
+                className="min-h-11 px-3 py-2 rounded-xl bg-[#1a1a1a] text-gray-300 text-xs hover:bg-[#2a2a2a] transition-colors"
               >
                 Cancel
               </button>
@@ -532,7 +556,7 @@ export function HostControlsDialog({
           ) : (
             <button
               onClick={() => setShowEndConfirm(true)}
-              className="w-full py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-600/40 text-rose-300 font-semibold text-xs transition-colors"
+              className="min-h-11 w-full py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-600/40 text-rose-300 font-semibold text-xs transition-colors"
             >
               End Room for Everyone
             </button>

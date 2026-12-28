@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ParticipantModel, RoomModel } from "@/types";
-import { roomStore } from "@/server/db";
+import { roomStore, RoomEndedError, UnauthorizedHostError } from "@/server/db";
 import { normalizeRoomCode } from "@/lib/crypto";
 import { checkEndpointRateLimit, type RateLimitEndpoint } from "@/server/rate-limit";
 import { isDatabaseTimeoutError } from "@/server/db/postgres-options";
@@ -93,12 +93,33 @@ export async function rateLimitGuard(
   endpoint: RateLimitEndpoint,
   message = "Too many requests. Try again later.",
 ): Promise<NextResponse | null> {
-  if (await checkEndpointRateLimit(req, endpoint)) return null;
+  const result = await checkEndpointRateLimit(req, endpoint);
+  if (result.allowed) return null;
+  return rateLimitedResponse(message, result.retryAfterSeconds);
+}
+
+/** 429 with an accurate Retry-After (seconds until the window resets). */
+export function rateLimitedResponse(message: string, retryAfterSeconds: number): NextResponse {
   return json(
     { error: "RATE_LIMITED", code: "RATE_LIMITED", message },
     429,
-    { "Retry-After": "900" },
+    { "Retry-After": String(Math.max(1, Math.ceil(retryAfterSeconds || 1))) },
   );
+}
+
+/**
+ * Map store errors from host mutations: a host re-check that fails inside
+ * the transaction (host transferred/kicked after route auth) is a 403, an
+ * ended/expired room is a 410. Returns null for anything else (rethrow).
+ */
+export function hostMutationError(err: unknown): NextResponse | null {
+  if (err instanceof UnauthorizedHostError) {
+    return apiError("FORBIDDEN", err.message, 403);
+  }
+  if (err instanceof RoomEndedError) {
+    return apiError("ROOM_ENDED", "This room has ended.", 410);
+  }
+  return null;
 }
 
 /**

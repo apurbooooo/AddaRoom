@@ -103,6 +103,10 @@ const securityHeaders = [
     value: "max-age=63072000; includeSubDomains",
   },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+  // Our pages/assets are not meant to be embedded cross-origin. (COEP is
+  // deliberately NOT set: require-corp would break the YouTube/Spotify/
+  // SoundCloud watch-party embeds, which send no CORP headers.)
+  { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
   { key: "X-DNS-Prefetch-Control", value: "off" },
 ];
 

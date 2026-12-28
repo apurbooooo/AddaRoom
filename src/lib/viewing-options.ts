@@ -56,6 +56,26 @@ export interface DuckingInputs {
   now: number;
 }
 
+export interface DuckingSpeakerLike {
+  /** The local user — their own voice never ducks their own playback. */
+  isLocal: boolean;
+  /** The 🎬 movie ingress pseudo-participant. */
+  isMovie: boolean;
+  /** Has an unmuted microphone publication right now. */
+  micLive: boolean;
+}
+
+/**
+ * Who may trigger voice ducking. LiveKit's active-speaker list is
+ * driven by audio level on ANY published track, so the movie ingress
+ * and a screen-share-audio track count as "speaking" — ducking on
+ * them would pin the movie at ducked volume forever. Only a remote
+ * human with a live mic ducks the stream.
+ */
+export function isDuckingSpeaker(speaker: DuckingSpeakerLike): boolean {
+  return !speaker.isLocal && !speaker.isMovie && speaker.micLive;
+}
+
 /** Target volume multiplier (0..1) for the share/stream audio. */
 export function duckTargetVolume(inputs: DuckingInputs): number {
   const { options, speaking, speechEndedAt, messageDuckUntil, now } = inputs;

@@ -1,8 +1,8 @@
-import { roomStore, RoomEndedError } from "@/server/db";
+import { roomStore } from "@/server/db";
 import { updateTitleSchema } from "@/lib/validations";
 import {
-  json, apiError, parseJsonBody, rateLimitGuard, resolveRoom,
-  authenticateParticipant, validationError, internalError,
+  json, parseJsonBody, rateLimitGuard, resolveRoom,
+  authenticateParticipant, validationError, internalError, hostMutationError,
 } from "@/server/api-helpers";
 
 export async function POST(
@@ -31,10 +31,11 @@ export async function POST(
     if ("response" in auth) return auth.response;
 
     try {
-      const updated = await roomStore.updateRoomTitle(room.id, parsed.data.title);
+      const updated = await roomStore.updateRoomTitle(room.id, parsed.data.title, auth.participant.id);
       return json({ success: true, title: updated.title });
     } catch (err) {
-      if (err instanceof RoomEndedError) return apiError("ROOM_ENDED", "This room has ended.", 410);
+      const mapped = hostMutationError(err);
+      if (mapped) return mapped;
       throw err;
     }
   } catch (error) {

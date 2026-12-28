@@ -15,6 +15,8 @@ import {
   krispAttachDecision,
   isKrispAlreadyInitializedError,
   createSerialQueue,
+  effectiveKrispRequested,
+  resumeReachableAudioContexts,
 } from "@/lib/krisp";
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -269,5 +271,48 @@ describe("Krisp processor lifecycle (init exactly once, destroy is terminal)", (
     expect(first).toBe("attach");
     expect(second).toBe("enable-existing");
     expect(initCount).toBe(1);
+  });
+});
+
+describe("effectiveKrispRequested (failed Krisp -> browser NS capture)", () => {
+  it("only counts Krisp while it can still run", () => {
+    expect(effectiveKrispRequested("on", true)).toBe(true);
+    expect(effectiveKrispRequested("pending", true)).toBe(true);
+    expect(effectiveKrispRequested("loading", true)).toBe(true);
+    expect(effectiveKrispRequested("failed", true)).toBe(false);
+    expect(effectiveKrispRequested("unsupported", true)).toBe(false);
+    expect(effectiveKrispRequested("on", false)).toBe(false);
+  });
+  it("capture processing after failure has browser NS on", () => {
+    const processing = micCaptureProcessing(true, effectiveKrispRequested("failed", true));
+    expect(processing.noiseSuppression).toBe(true);
+    expect(processing.autoGainControl).toBe(false);
+  });
+});
+
+describe("resumeReachableAudioContexts (Krisp's own context)", () => {
+  it("resumes suspended contexts reachable from track/processor, deduped", async () => {
+    const mk = (state: string) => {
+      const ctx = { state, resume: async () => { ctx.state = "running"; } };
+      return ctx;
+    };
+    const trackCtx = mk("suspended");
+    const processorCtx = mk("suspended");
+    const running = mk("running");
+    const resumed = await resumeReachableAudioContexts([
+      { audioContext: trackCtx },
+      { audioContext: trackCtx, sdk: { audioContext: processorCtx } },
+      running,
+      null,
+      { audioContext: undefined },
+    ]);
+    expect(resumed).toBe(2);
+    expect(trackCtx.state).toBe("running");
+    expect(processorCtx.state).toBe("running");
+  });
+  it("never throws when resume rejects", async () => {
+    await expect(resumeReachableAudioContexts([
+      { audioContext: { state: "suspended", resume: async () => { throw new Error("no"); } } },
+    ])).resolves.toBe(0);
   });
 });

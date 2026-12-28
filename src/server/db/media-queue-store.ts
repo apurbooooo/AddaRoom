@@ -6,6 +6,7 @@ import {
   postgresClientOptions,
   runStoreOperationWithDeadline,
 } from "./postgres-options";
+import { postgresConnectionUrl } from "./postgres-url";
 
 export type QueueSourceType = "youtube" | "spotify" | "soundcloud" | "direct";
 export type PlaybackState = "playing" | "paused";
@@ -223,7 +224,7 @@ export class MediaQueueStore {
 
   constructor(databaseUrl = process.env.DATABASE_URL) {
     if (databaseUrl?.startsWith("postgres")) {
-      this.sql = postgres(databaseUrl, postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 5));
+      this.sql = postgres(postgresConnectionUrl(databaseUrl), postgresClientOptions(databaseUrl, process.env.VERCEL ? 1 : 5));
     } else if (process.env.NODE_ENV === "production") {
       // No silent in-memory fallback in production (the room store already
       // hard-fails; the queue previously diverged per-instance).
@@ -252,7 +253,8 @@ export class MediaQueueStore {
             CREATE TABLE IF NOT EXISTS media_queue_items (
               id varchar(64) PRIMARY KEY NOT NULL,
               room_code varchar(32) NOT NULL,
-              source_type varchar(16) NOT NULL,
+              source_type varchar(16) NOT NULL
+                CHECK (source_type IN ('youtube', 'spotify', 'soundcloud', 'direct')),
               source_url varchar(2048) NOT NULL,
               title varchar(200) NOT NULL,
               owner_participant_id varchar(64) NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
@@ -265,7 +267,8 @@ export class MediaQueueStore {
             CREATE TABLE IF NOT EXISTS media_playback_states (
               room_code varchar(32) PRIMARY KEY NOT NULL,
               current_item_id varchar(64),
-              playback_state varchar(16) NOT NULL DEFAULT 'paused',
+              playback_state varchar(16) NOT NULL DEFAULT 'paused'
+                CHECK (playback_state IN ('playing', 'paused')),
               position_seconds double precision NOT NULL DEFAULT 0,
               playback_started_at timestamptz,
               playback_rate double precision NOT NULL DEFAULT 1,
@@ -274,6 +277,58 @@ export class MediaQueueStore {
               updated_at timestamptz NOT NULL DEFAULT now()
             );
             CREATE INDEX IF NOT EXISTS media_playback_current_idx ON media_playback_states(current_item_id);
+            -- Align runtime-created tables with the migrations (0004/0005):
+            -- FKs so queue rows die with their room (a reused code cannot
+            -- inherit an old queue), source_type CHECK covering all four
+            -- source types, and RLS (no policies = deny anon/authenticated;
+            -- the app owner/service role bypasses it). Tables created by an
+            -- older runtime DDL have none of these, so add them if missing.
+            -- Orphans are removed first or the FK adds would fail.
+            DO $$ BEGIN
+              IF to_regclass('public.rooms') IS NOT NULL THEN
+                DELETE FROM media_queue_items
+                  WHERE room_code NOT IN (SELECT room_code FROM rooms);
+                DELETE FROM media_playback_states
+                  WHERE room_code NOT IN (SELECT room_code FROM rooms);
+                UPDATE media_playback_states SET current_item_id = NULL
+                  WHERE current_item_id IS NOT NULL
+                    AND current_item_id NOT IN (SELECT id FROM media_queue_items);
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conname = 'media_queue_items_room_code_rooms_room_code_fk') THEN
+                  ALTER TABLE media_queue_items
+                    ADD CONSTRAINT media_queue_items_room_code_rooms_room_code_fk
+                    FOREIGN KEY (room_code) REFERENCES rooms(room_code) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conname = 'media_playback_states_room_code_rooms_room_code_fk') THEN
+                  ALTER TABLE media_playback_states
+                    ADD CONSTRAINT media_playback_states_room_code_rooms_room_code_fk
+                    FOREIGN KEY (room_code) REFERENCES rooms(room_code) ON DELETE CASCADE;
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conname = 'media_playback_states_current_item_id_media_queue_items_id_fk') THEN
+                  ALTER TABLE media_playback_states
+                    ADD CONSTRAINT media_playback_states_current_item_id_media_queue_items_id_fk
+                    FOREIGN KEY (current_item_id) REFERENCES media_queue_items(id) ON DELETE SET NULL;
+                END IF;
+              END IF;
+              -- Replace a legacy source_type CHECK (youtube/direct only,
+              -- which rejected Spotify/SoundCloud inserts) if present.
+              IF EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conname = 'media_queue_items_source_type_check'
+                    AND pg_get_constraintdef(oid) NOT LIKE '%spotify%') THEN
+                ALTER TABLE media_queue_items
+                  DROP CONSTRAINT media_queue_items_source_type_check;
+              END IF;
+              IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conname = 'media_queue_items_source_type_check') THEN
+                ALTER TABLE media_queue_items
+                  ADD CONSTRAINT media_queue_items_source_type_check
+                  CHECK (source_type IN ('youtube', 'spotify', 'soundcloud', 'direct'));
+              END IF;
+            END $$;
+            ALTER TABLE media_queue_items ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE media_playback_states ENABLE ROW LEVEL SECURITY;
           `);
         } catch (err) {
           // Proceed only if the tables already exist (DDL-denied app role on

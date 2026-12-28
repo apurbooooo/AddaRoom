@@ -26,7 +26,7 @@ const displayNameSchema = (label: string) =>
 // Every schema is .strict(): unknown keys are rejected rather than ignored.
 export const createRoomSchema = z.object({
   title: titleSchema,
-  capacity: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(6)]),
+  capacity: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
   hostName: displayNameSchema("Name"),
   avatar: avatarSchema.optional().default(DEFAULT_AVATAR_ID),
 }).strict();
@@ -72,9 +72,14 @@ export const moderateRoomSchema = z.object({
  * Room passwords: minimum 4 characters after trimming when SETTING a new
  * password (empty/absent/null removes it). Verification deliberately has no
  * minimum so passwords set before this rule (even 1 character) still work.
- * Max 50 keeps typical input well under bcrypt's 72-byte truncation limit.
+ * Setting is capped at 72 UTF-8 BYTES (not just 50 chars): bcrypt silently
+ * truncates beyond 72 bytes, so two different multibyte passwords sharing a
+ * 72-byte prefix would otherwise collide. Joining keeps the 50-char cap
+ * without the byte rule so a legacy over-long password still verifies
+ * (trimmed on both sides, consistently).
  */
 export const MIN_ROOM_PASSWORD_LENGTH = 4;
+export const MAX_ROOM_PASSWORD_BYTES = 72;
 
 export const setRoomPasswordSchema = z.object({
   ...authFields,
@@ -87,6 +92,16 @@ export const setRoomPasswordSchema = z.object({
   },
   {
     message: `Room password must be at least ${MIN_ROOM_PASSWORD_LENGTH} characters`,
+    path: ["password"],
+  },
+).refine(
+  (data) => {
+    if (!data.password) return true;
+    return new TextEncoder().encode(data.password.trim()).byteLength
+      <= MAX_ROOM_PASSWORD_BYTES;
+  },
+  {
+    message: "Room password is too long (72 bytes maximum; multibyte characters count for more)",
     path: ["password"],
   },
 );

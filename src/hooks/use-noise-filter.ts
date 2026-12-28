@@ -16,6 +16,7 @@ import {
   loadKrispPreference,
   micCaptureProcessing,
   resolveKrispEnableTarget,
+  resumeReachableAudioContexts,
   saveKrispPreference,
   shouldIdlePreloadKrisp,
   type KrispState,
@@ -86,7 +87,18 @@ let sharedAudioContext: AudioContext | null = null;
  * Krisp's worklet graph inherits that, so resume (creating if needed)
  * inside the toggle/unmute gesture chain before attaching.
  */
-async function resumeAudioContext(): Promise<void> {
+async function resumeAudioContext(
+  room?: Room | null,
+  track?: LocalAudioTrack | null,
+  processor?: KrispNoiseFilterProcessor | null,
+): Promise<void> {
+  // Krisp's worklet runs in the context LiveKit hands to
+  // processor.init() (the room/track context), not in a context we
+  // create. Resume that one first: room.startAudio() is the SDK's own
+  // unlock, and the track/processor probe covers contexts the SDK
+  // does not expose. Our shared context is only a last resort.
+  try { await room?.startAudio?.(); } catch { /* best effort */ }
+  await resumeReachableAudioContexts([track, processor]);
   try {
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
@@ -294,6 +306,11 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
   }, [room, isKrispSupported, preloadKrisp]);
 
   const setNoiseEnabled = useCallback((enabled: boolean) => {
+    // Sync the ref immediately: applyMicNoiseSuppression reads it in
+    // the same tick (e.g. turning cancellation off), and the effect
+    // mirror only updates after render — that stale read left browser
+    // NS on + AGC off after the user switched everything off.
+    isNoiseEnabledRef.current = enabled;
     setIsNoiseEnabled(enabled);
     try {
       localStorage.setItem(STORAGE_KEY_NR, String(enabled));
@@ -338,10 +355,10 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
   // constraints if the browser silently ignored the plain form —
   // Chrome does that for NS/AGC on some devices, which left AGC
   // pumping noise even with both cancellations "on".
-  const applyMicNoiseSuppression = useCallback(async (track: LocalAudioTrack | null, krispOn: boolean) => {
+  const applyMicNoiseSuppression = useCallback(async (track: LocalAudioTrack | null, krispOn: boolean, noiseOverride?: boolean) => {
     const media = track?.mediaStreamTrack;
     if (!media?.applyConstraints) return;
-    const wanted = micCaptureProcessing(isNoiseEnabledRef.current, krispOn);
+    const wanted = micCaptureProcessing(noiseOverride ?? isNoiseEnabledRef.current, krispOn);
     try {
       await media.applyConstraints(wanted as MediaTrackConstraints);
       const settings = media.getSettings?.() as MediaTrackSettings & { voiceIsolation?: boolean };
@@ -387,6 +404,10 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
       if (!isKrispDynamicallySupported()) {
         setKrispRequested(false);
+        // Browser NS is the fallback and must actually be ON (pref +
+        // live track), not just claimed by the UI.
+        setNoiseEnabled(true);
+        await applyMicNoiseSuppression(getRawMicrophoneTrack(), false, true);
         setKrispState("unsupported");
         setKrispErrorMessage(
           isIOSDevice()
@@ -411,7 +432,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
       let processor: KrispNoiseFilterProcessor | null = null;
       try {
-        await resumeAudioContext();
+        await resumeAudioContext(roomRef.current, targetTrack, processorRef.current);
         processor = await loadKrispProcessor();
         if (generation !== krispGenerationRef.current) return false; // cancelled while loading
 
@@ -451,6 +472,9 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
             }
           }
         }
+        // init() may have created/used the worklet context after our
+        // first resume; resume the now-reachable contexts again.
+        await resumeAudioContext(roomRef.current, targetTrack, processor);
         await processor.setEnabled(true);
         if (generation !== krispGenerationRef.current) {
           await processor.setEnabled(false).catch(() => {});
@@ -492,6 +516,13 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         if (processor && cachedProcessor === processor) {
           await destroyCachedKrispProcessor();
         }
+        // Krisp is not running: browser noise suppression must come
+        // back ON on the live track (capture had it off for Krisp)
+        // and the saved pref must agree, or the mic has no
+        // cancellation while the UI says "Browser noise cancellation
+        // on". This also heals a desynced noise pref.
+        setNoiseEnabled(true);
+        await applyMicNoiseSuppression(targetTrack, false, true);
         if (err?.message === "KRISP_UNSUPPORTED") {
           // Genuinely unsupported (e.g. older iOS Safari): say so
           // honestly and clear the saved preference so it doesn't
@@ -512,7 +543,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
         return false;
       }
     },
-    [getLocalMicrophoneTrack, getRawMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression]
+    [getLocalMicrophoneTrack, getRawMicrophoneTrack, preloadKrisp, setKrispRequested, applyMicNoiseSuppression, setNoiseEnabled]
   );
 
   const setKrispEnabled = useCallback(
@@ -556,6 +587,7 @@ export function useNoiseFilter(options?: UseNoiseFilterOptions): UseNoiseFilterR
 
         const currentProcessor = targetTrack.getProcessor();
         if (currentProcessor && processorRef.current && currentProcessor === processorRef.current) {
+          await resumeAudioContext(roomRef.current, targetTrack, processorRef.current);
           if (!processorRef.current.isEnabled()) {
             await processorRef.current.setEnabled(true);
           }
