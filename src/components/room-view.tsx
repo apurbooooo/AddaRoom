@@ -211,27 +211,23 @@ function UsageWarningBanner({
   }, []);
   const elapsedSeconds = Math.max(0, Math.floor((now - roomCreatedAtMs) / 1000));
   if (dismissed || elapsedSeconds < 5400) return null;
+  const minutes = Math.floor(elapsedSeconds / 60);
+  const usedHours = ((elapsedSeconds / 3600) * Math.max(1, participantCount)).toFixed(1);
   return (
-    <div
-      className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-200 z-30"
-      role="alert"
-    >
-      <div className="flex items-center gap-2">
-        <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-        <span>
-          <strong>Free-Tier Usage Advisory:</strong> This room has been active for{" "}
-          {Math.floor(elapsedSeconds / 60)} minutes (~
-          {((elapsedSeconds / 3600) * Math.max(1, participantCount)).toFixed(2)} part-hrs).
-          Free cloud accounts include ~100 participant-hours/month.
+    <div className="flex justify-center px-3 pt-2 z-30 animate-in fade-in slide-in-from-top-2 duration-500" role="alert">
+      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-amber-300/30 bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-cyan-400/10 py-1.5 pl-3 pr-1.5 text-xs font-medium text-amber-50 shadow-[0_4px_24px_rgba(245,158,11,0.18)] backdrop-blur-md">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[11px]" aria-hidden="true">⏳</span>
+        <span className="truncate">
+          {minutes} min adda · ~{usedHours} of 100 free hrs used
         </span>
+        <button
+          onClick={() => setDismissed(true)}
+          className="shrink-0 rounded-full p-1 text-amber-200/80 transition-colors hover:bg-amber-400/20 hover:text-white"
+          aria-label="Dismiss usage notice"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
-      <button
-        onClick={() => setDismissed(true)}
-        className="p-1 text-amber-300 hover:text-white rounded hover:bg-amber-500/20"
-        aria-label="Dismiss usage notice"
-      >
-        <X className="w-3.5 h-3.5" />
-      </button>
     </div>
   );
 }
