@@ -24,11 +24,12 @@ import { readFileSync } from "node:fs";
  * - `DATABASE_SSL_CA_FILE`  — path to a PEM file
  * - `sslrootcert=<path>` in the DATABASE_URL (libpq convention;
  *   `sslrootcert=system` means the system store), or `PGSSLROOTCERT`.
- * Without the right CA, verified TLS will (correctly) fail to connect —
- * set the CA before deploying this to a provider with a private CA.
+ * Supabase hosts without a supplied CA fall back to encrypted, unverified
+ * TLS (their private root is not in Node's store and verified TLS breaks
+ * every connection); supply DATABASE_SSL_CA to get full verification.
  */
 export interface PostgresSslOptions {
-  rejectUnauthorized: true;
+  rejectUnauthorized: boolean;
   ca?: string;
 }
 
@@ -93,10 +94,20 @@ export function postgresSslOption(
 
   if (local && !sslmode) return undefined;
 
-  // Remote host (any sslmode, including allow/prefer/require, is upgraded to
-  // verified TLS), or local host that explicitly asked for TLS.
+  // Remote host, or local host that explicitly asked for TLS.
   const ca = loadCa(url, env);
-  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+  if (ca) return { rejectUnauthorized: true, ca };
+  // Supabase signs pooler/direct DB certs with its private Root 2021 CA,
+  // which is not in Node's trust store: verified TLS without that CA fails
+  // every connection ("self-signed certificate in certificate chain") and
+  // broke production room creation. Until DATABASE_SSL_CA is supplied, use
+  // encrypted-but-unverified TLS for Supabase hosts (the previous working
+  // behaviour); all other remote hosts keep verified TLS.
+  const host = url.hostname.toLowerCase();
+  if (host === "supabase.com" || host.endsWith(".supabase.com")) {
+    return { rejectUnauthorized: false };
+  }
+  return { rejectUnauthorized: true };
 }
 
 /**

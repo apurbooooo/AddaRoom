@@ -322,6 +322,19 @@ describe("postgres TLS policy", () => {
       .toEqual({ rejectUnauthorized: true });
   });
 
+  it("Supabase hosts use encrypted unverified TLS without CA, verified with CA", () => {
+    expect(postgresSslOption("postgres://u:p@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres", {}))
+      .toEqual({ rejectUnauthorized: false });
+    expect(postgresSslOption("postgres://u:p@db.abc.supabase.com:5432/postgres", {}))
+      .toEqual({ rejectUnauthorized: false });
+    const pem = "-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----";
+    expect(postgresSslOption("postgres://u:p@aws-0-ap-northeast-2.pooler.supabase.com:6543/postgres", { DATABASE_SSL_CA: pem }))
+      .toEqual({ rejectUnauthorized: true, ca: pem.replace(/\\n/g, "\n") });
+    // Lookalike hosts do NOT get the fallback.
+    expect(postgresSslOption("postgres://u:p@evil-supabase.com.evil.com/app", {}))
+      .toEqual({ rejectUnauthorized: true });
+  });
+
   it("uses DATABASE_SSL_CA for providers with a private CA", () => {
     const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
     expect(postgresSslOption("postgres://u:p@db.example.com/app", { DATABASE_SSL_CA: pem }))

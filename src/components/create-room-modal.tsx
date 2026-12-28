@@ -195,8 +195,8 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
                 <Users className="w-3 h-3" /> Intimate friend group
               </span>
             </div>
-            <div className="grid grid-cols-5 gap-2" role="group" aria-label="Max capacity">
-              {([2, 3, 4, 5, 6] as const).map((cap) => (
+            <div className="grid grid-cols-4 gap-2" role="group" aria-label="Max capacity">
+              {([2, 3, 4, 6] as const).map((cap) => (
                 <button
                   key={cap}
                   type="button"
