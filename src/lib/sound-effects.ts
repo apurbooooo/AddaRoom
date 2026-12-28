@@ -71,6 +71,15 @@ class SoundEffectManager {
   public unlock(): void {
     const ctx = this.getContext();
     if (!ctx) return;
+    // Prime with a silent buffer inside the user gesture: iOS Safari
+    // only truly unlocks output when a source actually starts during
+    // the tap, so a later beep (e.g. QR scan success) plays instantly.
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch { /* best-effort */ }
     void ctx.resume().then(() => { this.contextReady = ctx.state === "running"; }).catch(() => { this.contextReady = false; });
   }
   public getVolume(): number { return this.volume; }
@@ -130,6 +139,44 @@ class SoundEffectManager {
   public playRemoteMicOn(): void { this.tone("sine", 700, 900, 0.1, 0.035, this.remoteMicrophoneEnabled); }
   public playRemoteMicOff(): void { this.tone("sine", 500, 350, 0.1, 0.035, this.remoteMicrophoneEnabled); }
   public playReaction(): void { this.tone("triangle", 523.25, 783.99, 0.14, 0.04); }
+
+  /** Classic barcode/QR scanner beep: flat ~2kHz square wave, ~120ms,
+   *  fast attack and short release so it reads as an instant "got it"
+   *  chirp rather than a musical tone. Synthesized — no audio file. */
+  public playScanBeep(): void {
+    if (!this.soundEnabled) return;
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const schedule = () => {
+      if (ctx.state !== "running") return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      const duration = 0.12;
+      const peak = 0.09 * this.volume;
+      osc.type = "square";
+      osc.frequency.setValueAtTime(2000, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), now + 0.004);
+      gain.gain.setValueAtTime(Math.max(peak, 0.0002), now + duration - 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+      osc.addEventListener("ended", () => { osc.disconnect(); gain.disconnect(); }, { once: true });
+    };
+    if (ctx.state === "running") {
+      try { schedule(); } catch { /* best-effort */ }
+      return;
+    }
+    void ctx.resume().then(() => {
+      this.contextReady = ctx.state === "running";
+      if (this.contextReady) {
+        try { schedule(); } catch { /* best-effort */ }
+      }
+    }).catch(() => { this.contextReady = false; });
+  }
 }
 
 export const soundManager = new SoundEffectManager();

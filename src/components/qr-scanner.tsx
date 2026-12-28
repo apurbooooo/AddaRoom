@@ -1,11 +1,56 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { CameraOff, Check, Flashlight, FlashlightOff, RefreshCw, X } from "lucide-react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import { CameraOff, Check, Flashlight, FlashlightOff, QrCode, RefreshCw, X } from "lucide-react";
 import { parseRoomCodeFromQr } from "@/lib/qr-scan";
+import { soundManager } from "@/lib/sound-effects";
 import { useModalDialog } from "@/components/ui/use-modal-dialog";
 
 type ScannerState = "starting" | "scanning" | "found" | "error";
+
+/** Viewfinder overlay. Memoized so hint/status re-renders never restart
+ *  its animations; every animation is transform/opacity only (GPU
+ *  compositor), with static glow shadows — no blur or layout motion. */
+const Viewfinder = memo(function Viewfinder({ state }: { state: ScannerState }) {
+  const found = state === "found";
+  const corner = `absolute h-11 w-11 transition-colors duration-200 ${
+    found
+      ? "border-emerald-400 [filter:drop-shadow(0_0_7px_rgba(52,211,153,0.85))]"
+      : "border-cyan-300 [filter:drop-shadow(0_0_7px_rgba(103,232,249,0.8))]"
+  } ${state === "starting" ? "qr-corner-pulse" : ""}`;
+  return (
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <div
+        className="qr-frame-in relative aspect-square rounded-[28px] shadow-[0_0_0_9999px_rgba(0,0,0,0.58),0_0_44px_rgba(34,211,238,0.16)]"
+        style={{ "--qr-size": "min(72vw,320px)", width: "var(--qr-size)" } as React.CSSProperties}
+      >
+        {/* faint inner guide ring */}
+        <span className="absolute inset-0 rounded-[28px] border border-white/15" />
+        <span className={`${corner} left-0 top-0 rounded-tl-[28px] border-l-4 border-t-4`} />
+        <span className={`${corner} right-0 top-0 rounded-tr-[28px] border-r-4 border-t-4`} />
+        <span className={`${corner} bottom-0 left-0 rounded-bl-[28px] border-b-4 border-l-4`} />
+        <span className={`${corner} bottom-0 right-0 rounded-br-[28px] border-b-4 border-r-4`} />
+        {state === "scanning" && (
+          <span className="qr-scanline absolute left-3 right-3 top-0 h-14">
+            <span className="absolute inset-0 bg-gradient-to-b from-transparent via-cyan-300/20 to-transparent" />
+            <span className="absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-gradient-to-r from-transparent via-cyan-200 to-transparent shadow-[0_0_14px_rgba(103,232,249,0.95)]" />
+          </span>
+        )}
+        {found && (
+          <>
+            <span className="qr-found-flash absolute inset-0 rounded-[28px] bg-emerald-400/25" />
+            <span className="absolute inset-0 grid place-items-center">
+              <span className="qr-found-ring absolute h-20 w-20 rounded-full border-2 border-emerald-300/80" />
+              <span className="qr-check-pop grid h-[72px] w-[72px] place-items-center rounded-full bg-gradient-to-br from-emerald-300 to-emerald-500 text-black shadow-[0_0_36px_rgba(52,211,153,0.75)]">
+                <Check className="h-9 w-9" strokeWidth={3.5} />
+              </span>
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
 
 export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (code: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -54,6 +99,11 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         return;
       }
       foundRef.current = true;
+      // Beep + buzz in the same tick the success state renders, so the
+      // sound, vibration and green check land together like a real
+      // scanner. Audio was unlocked on the tap that opened the scanner.
+      soundManager.playScanBeep();
+      soundManager.vibrate(60);
       setFoundCode(code);
       setState("found");
       stopCamera();
@@ -61,6 +111,12 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
     },
     [stopCamera],
   );
+
+  // Fallback unlock (the opening tap already unlocked in the join
+  // modal); harmless if the context is already running.
+  useEffect(() => {
+    soundManager.unlock();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,9 +197,6 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
     }
   };
 
-  const corner = "absolute h-9 w-9 border-cyan-300";
-  const frameColor = state === "found" ? "border-emerald-400" : "border-cyan-300";
-
   return (
     <div
       ref={modal.dialogRef}
@@ -152,9 +205,14 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
       aria-label="Scan a room QR code"
     >
       <div className="flex items-center justify-between py-2">
-        <div>
-          <div className="text-[11px] font-bold uppercase tracking-[.18em] text-cyan-300">Scan QR code</div>
-          <div className="text-sm text-zinc-400">Join a room with your camera</div>
+        <div className="flex items-center gap-3">
+          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-cyan-400/25 to-violet-500/25 text-cyan-300 ring-1 ring-cyan-300/30">
+            <QrCode className="h-5 w-5" />
+          </span>
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[.18em] text-cyan-300">Scan QR code</div>
+            <div className="text-sm text-zinc-400">Join a room with your camera</div>
+          </div>
         </div>
         <button
           onClick={() => {
@@ -168,32 +226,10 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
         </button>
       </div>
 
-      <div className="relative mx-auto w-full max-w-md flex-1 overflow-hidden rounded-3xl bg-zinc-950 sm:max-h-[70dvh]">
+      <div className="relative mx-auto w-full max-w-md flex-1 overflow-hidden rounded-3xl bg-zinc-950 shadow-[0_24px_60px_rgba(0,0,0,0.6)] ring-1 ring-white/10 sm:max-h-[70dvh]">
         <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
 
-        {state !== "error" && (
-          <>
-            {/* Dimmed surroundings with a clear viewfinder window */}
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="relative aspect-square w-[min(72vw,320px)] rounded-[28px] shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]">
-                <span className={`${corner} ${frameColor} left-0 top-0 rounded-tl-[28px] border-l-4 border-t-4`} />
-                <span className={`${corner} ${frameColor} right-0 top-0 rounded-tr-[28px] border-r-4 border-t-4`} />
-                <span className={`${corner} ${frameColor} bottom-0 left-0 rounded-bl-[28px] border-b-4 border-l-4`} />
-                <span className={`${corner} ${frameColor} bottom-0 right-0 rounded-br-[28px] border-b-4 border-r-4`} />
-                {state === "scanning" && (
-                  <span className="qr-scanline absolute left-3 right-3 h-0.5 rounded bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_12px_rgba(103,232,249,0.9)]" />
-                )}
-                {state === "found" && (
-                  <span className="absolute inset-0 grid place-items-center">
-                    <span className="grid h-16 w-16 place-items-center rounded-full bg-emerald-400 text-black shadow-[0_0_30px_rgba(52,211,153,0.7)]">
-                      <Check className="h-8 w-8" strokeWidth={3} />
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
-          </>
-        )}
+        {state !== "error" && <Viewfinder state={state} />}
 
         {state === "starting" && (
           <div className="absolute inset-0 grid place-items-center text-sm text-zinc-300">Starting camera…</div>
@@ -216,8 +252,15 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
       </div>
 
       <div className="mx-auto flex w-full max-w-md flex-col items-center gap-3 py-4">
-        <p className="text-center text-sm font-medium text-zinc-200" role="status">
-          {state === "found" ? `Found room ${foundCode} — joining…` : hint}
+        <p
+          className={`rounded-full border px-4 py-2 text-center text-sm font-semibold transition-colors duration-200 ${
+            state === "found"
+              ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+              : "border-white/10 bg-white/[0.06] text-zinc-200"
+          }`}
+          role="status"
+        >
+          {state === "found" ? `✓ Found room ${foundCode} — joining…` : hint}
         </p>
         <p className="text-center text-xs text-zinc-400">Hold steady and fit the whole QR inside the frame.</p>
         {(torchSupported || hasMultipleCameras) && state === "scanning" && (
@@ -225,7 +268,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
             {torchSupported && (
               <button
                 onClick={() => void toggleTorch()}
-                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
+                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold ring-1 ring-white/10 transition-transform duration-150 hover:bg-white/20 active:scale-95"
               >
                 {torchOn ? <FlashlightOff className="h-4 w-4" /> : <Flashlight className="h-4 w-4" />}
                 {torchOn ? "Torch off" : "Torch"}
@@ -234,7 +277,7 @@ export function QrScanner({ onClose, onCode }: { onClose: () => void; onCode: (c
             {hasMultipleCameras && (
               <button
                 onClick={() => setFacing((f) => (f === "environment" ? "user" : "environment"))}
-                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"
+                className="flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-semibold ring-1 ring-white/10 transition-transform duration-150 hover:bg-white/20 active:scale-95"
               >
                 <RefreshCw className="h-4 w-4" /> Switch camera
               </button>

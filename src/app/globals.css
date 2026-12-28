@@ -237,9 +237,35 @@ html.addaroom-pseudo-fullscreen .room-shell { position: fixed; inset: 0; z-index
 .code-modal__divider { display: flex; align-items: center; gap: 12px; margin: 16px 0 12px; color: var(--text-secondary); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .14em; }
 .code-modal__divider::before, .code-modal__divider::after { content: ""; flex: 1; height: 1px; background: rgba(148,163,184,.25); }
 .code-modal__scan { width: 100%; justify-content: center; }
-@keyframes qr-scanline { 0%, 100% { top: 8%; } 50% { top: 90%; } }
-.qr-scanline { animation: qr-scanline 2.2s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .qr-scanline { animation: none; top: 50%; } }
+/* QR scanner viewfinder: compositor-only motion (transform/opacity).
+   The scanline travels via translate3d against --qr-size (the frame's
+   edge) instead of animating `top`, which forced layout every frame. */
+@keyframes qr-scanline {
+  0%, 100% { transform: translate3d(0, calc(var(--qr-size, 320px) * 0.08 - 1.75rem), 0); }
+  50% { transform: translate3d(0, calc(var(--qr-size, 320px) * 0.90 - 1.75rem), 0); }
+}
+.qr-scanline { will-change: transform; animation: qr-scanline 2.2s ease-in-out infinite; }
+@keyframes qr-frame-in { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+.qr-frame-in { will-change: opacity, transform; animation: qr-frame-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes qr-corner-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+.qr-corner-pulse { animation: qr-corner-pulse 1.4s ease-in-out infinite; }
+@keyframes qr-check-pop {
+  0% { opacity: 0; transform: scale(0.4); }
+  60% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.qr-check-pop { will-change: opacity, transform; animation: qr-check-pop 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes qr-found-ring {
+  from { opacity: 0.75; transform: scale(0.65); }
+  to { opacity: 0; transform: scale(1.7); }
+}
+.qr-found-ring { will-change: opacity, transform; animation: qr-found-ring 550ms ease-out both; }
+@keyframes qr-found-flash { from { opacity: 1; } to { opacity: 0; } }
+.qr-found-flash { will-change: opacity; animation: qr-found-flash 500ms ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .qr-scanline { animation: none; transform: translate3d(0, calc(var(--qr-size, 320px) * 0.49 - 1.75rem), 0); }
+  .qr-frame-in, .qr-corner-pulse, .qr-check-pop, .qr-found-ring, .qr-found-flash { animation: none; }
+}
 
 /* ---- Enter animations (tailwindcss-animate-compatible subset) ----
    The app uses animate-in/fade-in/slide-in and zoom-in classes but the
