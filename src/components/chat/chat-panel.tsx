@@ -289,12 +289,12 @@ export function ChatPanel({
 
     const containerClasses = isEmbedded
         ? `chat-panel w-full h-full flex flex-col bg-[#0b0b0b] min-h-0 ${className}`
-        : `chat-panel fixed inset-y-0 right-0 z-[45] w-full sm:w-96 max-sm:left-[max(0.5rem,env(safe-area-inset-left))] max-sm:right-[max(0.5rem,env(safe-area-inset-right))] max-sm:top-auto max-sm:bottom-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:h-[min(70dvh,34rem)] max-sm:w-auto max-sm:rounded-2xl bg-[#111111] border-l border-[#2a2a2a] flex flex-col shadow-2xl transition-all duration-300 ${className}`;
+        : `chat-panel fixed inset-y-0 right-0 z-[45] w-full sm:w-96 max-sm:left-[max(0.5rem,env(safe-area-inset-left))] max-sm:right-[max(0.5rem,env(safe-area-inset-right))] max-sm:top-auto max-sm:bottom-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:h-[min(70dvh,34rem)] max-sm:w-auto max-sm:rounded-xl bg-[#111111] border-l border-[#2a2a2a] flex flex-col shadow-2xl transition-all duration-300 ${className}`;
 
     return (
         <div className={containerClasses}>
             {/* Header */}
-            <div className={`flex items-center justify-between px-4 py-3.5 border-b border-[#252525] bg-[#0b0b0b]/95 backdrop-blur-sm ${isEmbedded ? "max-lg:hidden" : ""}`}>
+            <div className={`flex items-center justify-between px-4 py-3.5 border-b border-[#252525] bg-[#0b0b0b]/95 ${isEmbedded ? "max-lg:hidden" : ""}`}>
                 <div className="flex items-center gap-2">
                     <MessageSquare className="w-5 h-5 text-brand" />
                     <h2 className="font-bold text-white text-sm">Messages ({messages.length})</h2>
@@ -312,7 +312,7 @@ export function ChatPanel({
             <div ref={scrollRef} onScroll={() => { const el = scrollRef.current; if (el) nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }} className="flex-1 overflow-y-auto scrollable-panel p-4 space-y-3.5" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room messages">
                 {messages.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-300">
-                        <div className="w-12 h-12 rounded-2xl bg-[#151515] border border-[#292929] flex items-center justify-center mb-3 text-brand">
+                        <div className="w-12 h-12 rounded-xl bg-[#151515] border border-[#292929] flex items-center justify-center mb-3 text-brand">
                             <MessageSquare className="w-6 h-6" />
                         </div>
                         <p className="text-sm font-semibold text-slate-400">No messages yet</p>
@@ -384,7 +384,7 @@ export function ChatPanel({
                                             onPointerUp={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
                                             onPointerLeave={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
                                             onPointerCancel={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
-                                            className={`relative px-3 py-2 rounded-2xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm select-none [-webkit-touch-callout:none] ${
+                                            className={`relative px-3 py-2 rounded-xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm select-none [-webkit-touch-callout:none] ${
                                                 isMe
                                                     ? "bg-brand text-black rounded-tr-none"
                                                     : "bg-[#1a1a1a] border border-[#303030] text-gray-100 rounded-tl-none"
@@ -472,7 +472,7 @@ export function ChatPanel({
                     role="menu"
                     data-message-action-menu
                     aria-label="Message actions"
-                    className="fixed z-[90] w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/15 bg-[#161616]/95 p-2 shadow-2xl backdrop-blur"
+                    className="fixed z-[90] w-60 max-w-[calc(100vw-1.5rem)] rounded-xl border border-white/15 bg-[#161616]/95 p-2 shadow-2xl"
                     style={placeMenu(actionMenu.anchor, 240, actionMenu.full ? 200 : 56, window.innerWidth, window.innerHeight)}
                     onPointerDown={(event) => event.stopPropagation()}
                 >

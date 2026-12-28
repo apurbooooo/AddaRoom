@@ -41,12 +41,12 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, isScreenShareSupported, loadShareQualityMode, publishScreenPlaybackAudio, saveShareQualityMode, shareAudioQuality, startScreenShareDirect, type ShareAudioSettings } from "@/lib/media-constraints";
+import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, isScreenShareSupported, loadShareQualityMode, saveShareQualityMode, shareAudioQuality, startScreenShareDirect, type ShareAudioSettings } from "@/lib/media-constraints";
 import { capturePlaybackAudio, isMonitoredSpeaker, isPlaybackAudioInput } from "@/lib/share-audio-input";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
-import { inboundAudioCounters, inboundAudioSignalDb, type InboundAudioCounters } from "@/lib/network-stats";
+import { inboundAudioCounters } from "@/lib/network-stats";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
 import {
   createRoomConnectionAttempt,
@@ -240,9 +240,8 @@ function UsageWarningBanner({
   const minutes = Math.floor(elapsedSeconds / 60);
   const usedHours = ((elapsedSeconds / 3600) * Math.max(1, participantCount)).toFixed(1);
   return (
-    <div className={`flex justify-center px-3 pt-2 z-30 animate-in fade-in slide-in-from-top-2 duration-500 transition-all ${fadingOut ? "pointer-events-none -translate-y-1 opacity-0 duration-500" : "opacity-100"}`} role="alert">
-      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-amber-300/30 bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-cyan-400/10 py-1.5 pl-3 pr-1.5 text-xs font-medium text-amber-50 shadow-[0_4px_24px_rgba(245,158,11,0.18)] backdrop-blur-md">
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[11px]" aria-hidden="true">⏳</span>
+    <div className={`flex justify-center px-3 pt-2 z-30 animate-in fade-in slide-in- duration-500 transition-all ${fadingOut ? "pointer-events-none -translate-y-1 opacity-0 duration-500" : "opacity-100"}`} role="alert">
+      <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-300/30 bg-amber-950/60 py-1.5 pl-3 pr-1.5 text-xs font-medium text-amber-50">
         <span className="truncate">
           {minutes} min adda · ~{usedHours} of 100 free hrs used
         </span>
@@ -490,7 +489,6 @@ export function RoomView({
   // Audio playback hook — handles iOS Safari audio unlock
   const { canPlayAudio, startAudio } = useAudioPlayback(room ?? undefined);
   const networkMetrics = useNetworkTelemetry(room ?? undefined);
-  const hasLocalScreenAudio = !!room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
   const activeMicTrack = room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
 
   // Noise filter (WebRTC & LiveKit Krisp AI) + fullscreen hooks
@@ -512,7 +510,7 @@ export function RoomView({
   const { isFullscreen, isSupported: isFullscreenSupported, toggleFullscreen } = useFullscreen();
 
   useEffect(() => {
-    if (screenAudioAvailable !== true) return;
+    if (screenAudioAvailable === null) return;
     const timer = window.setTimeout(() => setScreenAudioAvailable(null), 8000);
     return () => window.clearTimeout(timer);
   }, [screenAudioAvailable]);
@@ -522,7 +520,7 @@ export function RoomView({
   // a "trash sound" screenshot shows whether packets arrive clean.
   useEffect(() => {
     if (!isNetworkPanelOpen) { setViewerShareAudio(null); return; }
-    let previous: { receiver: RTCRtpReceiver; counters: InboundAudioCounters; at: number } | null = null;
+    let previous: { bytes: number; at: number } | null = null;
     let cancelled = false;
     const sample = async () => {
       const sharer = remoteParticipants.find(
@@ -531,32 +529,19 @@ export function RoomView({
       const track = sharer?.getTrackPublication(Track.Source.ScreenShareAudio)?.track as
         | { receiver?: RTCRtpReceiver }
         | undefined;
-      const receiver = track?.receiver;
-      if (!receiver?.getStats) {
-        previous = null;
-        if (!cancelled) setViewerShareAudio(null);
-        return;
-      }
+      if (!track?.receiver?.getStats) { if (!cancelled) setViewerShareAudio(null); return; }
       try {
-        const counters = inboundAudioCounters(await receiver.getStats());
-        if (cancelled) return;
-        if (!counters) {
-          previous = null;
-          setViewerShareAudio(null);
-          return;
-        }
+        const counters = inboundAudioCounters(await track.receiver.getStats());
+        if (cancelled || !counters) return;
         const now = Date.now();
-        const last = previous?.receiver === receiver ? previous : null;
-        const kbps = last && now > last.at && counters.bytesReceived >= last.counters.bytesReceived
-          ? Math.round(((counters.bytesReceived - last.counters.bytesReceived) * 8) / (now - last.at))
+        const kbps = previous && now > previous.at
+          ? Math.round(((counters.bytesReceived - previous.bytes) * 8) / (now - previous.at))
           : null;
-        const signal = last ? inboundAudioSignalDb(last.counters, counters) : null;
-        const level = signal === null ? "" : signal === -Infinity ? " · silent" : ` · signal ${signal} dBFS`;
-        previous = { receiver, counters, at: now };
+        previous = { bytes: counters.bytesReceived, at: now };
         const total = counters.packetsReceived + counters.packetsLost;
         const loss = total > 0 ? Math.round((counters.packetsLost / total) * 1000) / 10 : 0;
         setViewerShareAudio(
-          `Share audio in: ${kbps === null ? "…" : `${kbps} kbps`} · loss ${loss}%${level}`,
+          `Share audio in: ${kbps === null ? "…" : `${kbps} kbps`} · loss ${loss}%`,
         );
       } catch { /* stats unavailable during reconnect */ }
     };
@@ -840,7 +825,7 @@ export function RoomView({
   // server roster details. This replaces the old unauthenticated roster.
   const rosterParticipants = useMemo<PublicParticipant[]>(() => {
     const serverById = new Map(publicParticipants.map((participant) => [participant.id, participant]));
-    // The 🎬 Movie ingress is not a person: keep it out of the roster,
+    // The Movie ingress is not a person: keep it out of the roster,
     // participant count, and host mute/kick/transfer lists.
     const liveParticipants = [
       ...(room?.localParticipant ? [room.localParticipant] : []),
@@ -1189,11 +1174,7 @@ export function RoomView({
       if (pub.source === Track.Source.Camera) {
         setIsVideoEnabled(false);
       }
-      if (pub.source === Track.Source.ScreenShareAudio) {
-        setScreenAudioAvailable(false);
-        setShareAudioDiag(null);
-        setShareAudioPoor(false);
-      }
+      if (pub.source === Track.Source.ScreenShareAudio) setScreenAudioAvailable(false);
       if (pub.source === Track.Source.ScreenShare) {
         // Browser "Stop sharing" ends the video track; make sure the
         // share-audio track does not stay published on its own.
@@ -1856,60 +1837,6 @@ export function RoomView({
       }
     });
 
-  const playbackRoutingAllowed = (targetRoom: Room, input: MediaDeviceInfo) => {
-    const output = selectedSpeakerId
-      ? deviceList.speakers.find((device) => device.deviceId === selectedSpeakerId)
-      : deviceList.speakers[0];
-    if (output && isMonitoredSpeaker(input.label, output.label)) {
-      pushToast("error", "Choose a separate room speaker so incoming voices are not captured by the screen audio input.", "screen-share-audio");
-      return false;
-    }
-    const mic = targetRoom.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
-    if (targetRoom.localParticipant.isMicrophoneEnabled &&
-      (mic?.label === input.label || mic?.getSettings().deviceId === input.deviceId)) {
-      pushToast("error", "Choose your physical microphone before sharing this playback input.", "screen-share-audio");
-      return false;
-    }
-    return true;
-  };
-
-  const reportShareAudio = (targetRoom: Room, settings: ShareAudioSettings, displaySurface?: string, usesPlaybackInput = false) => {
-    const audio = targetRoom.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
-    if (!audio) return;
-    const captureSettings: ShareAudioSettings = {
-      ...settings,
-      source: usesPlaybackInput ? "playback input" : undefined,
-      displaySurface,
-    };
-    console.info("[AddaRoom] share audio settings", captureSettings);
-    void boostShareAudioSender((audio as { sender?: RTCRtpSender }).sender);
-    const diag = describeShareAudio(captureSettings);
-    const quality = shareAudioQuality(captureSettings);
-    setScreenAudioAvailable(true);
-    setShareAudioDiag(diag);
-    setShareAudioPoor(quality === "poor");
-    pushToast(quality === "poor" ? "error" : quality === "good" ? "success" : "info", diag, "screen-share-audio");
-    if ((usesPlaybackInput || displaySurface !== "browser") && targetRoom.localParticipant.isMicrophoneEnabled) {
-      pushToast("info", "Your mic is on during desktop audio sharing. Use headphones if others hear feedback.", "screen-share-feedback");
-    }
-  };
-
-  const handleAddScreenAudio = () =>
-    withPendingGuard("screen-share", async () => {
-      if (!room || !playbackInput || !isScreenShareAllowed) return;
-      const participant = room.localParticipant;
-      const display = participant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack;
-      if (!display || participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track) return;
-      if (!playbackRoutingAllowed(room, playbackInput)) return;
-      try {
-        const settings = await publishScreenPlaybackAudio(participant, qualityMode, display, () => capturePlaybackAudio(playbackInput));
-        reportShareAudio(room, settings, (display.getSettings() as ShareAudioSettings).displaySurface, true);
-      } catch (error) {
-        console.warn("Failed to add screen audio:", error);
-        pushToast("error", "Could not capture the selected playback input. Check the browser permission and audio device.", "screen-share-audio");
-      }
-    });
-
   const handleToggleScreenShare = () =>
     withPendingGuard("screen-share", async () => {
       if (!room) return;
@@ -1925,7 +1852,21 @@ export function RoomView({
             pushToast("error", "That playback input is unavailable. Reconnect it or choose Browser picker in Devices.", "screen-share-audio");
             return;
           }
-          if (playbackInput && !playbackRoutingAllowed(room, playbackInput)) return;
+          if (playbackInput) {
+            const output = selectedSpeakerId
+              ? deviceList.speakers.find((device) => device.deviceId === selectedSpeakerId)
+              : deviceList.speakers[0];
+            if (output && isMonitoredSpeaker(playbackInput.label, output.label)) {
+              pushToast("error", "Screen audio and the room speaker use the same output. Choose a separate room speaker or a dedicated playback input in Devices.", "screen-share-audio");
+              return;
+            }
+            const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+            if (room.localParticipant.isMicrophoneEnabled &&
+              (mic?.label === playbackInput.label || mic?.getSettings().deviceId === playbackInput.deviceId)) {
+              pushToast("error", "Choose your physical microphone before sharing this playback input.", "screen-share-audio");
+              return;
+            }
+          }
           // Ask once, in the click gesture, so chat messages can
           // notify the sharer while they watch in another app.
           if (notificationPermission === "default") requestNotifications();
@@ -1937,15 +1878,39 @@ export function RoomView({
             capturePlayback: playbackInput ? () => capturePlaybackAudio(playbackInput) : undefined,
           });
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
-          if (shareStart.audioSettings) {
-            reportShareAudio(room, shareStart.audioSettings, shareStart.displaySurface ?? undefined, !!playbackInput);
-          } else {
-            setScreenAudioAvailable(false);
+          const audioPublication = room.localParticipant.getTrackPublication(
+            Track.Source.ScreenShareAudio,
+          );
+          setScreenAudioAvailable(!!audioPublication?.track);
+          // Feedback guard: open mic + system/playback share audio on
+          // speakers loops the share back into the room as blast noise.
+          if (audioPublication?.track && room.localParticipant.isMicrophoneEnabled) {
+            pushToast("info", "Your mic is on while sharing system sound — mute it or use headphones so friends don't hear feedback noise.", "screen-share-audio");
+          }
+          if (audioPublication?.track && shareStart.audioSettings) {
+            const captureSettings: ShareAudioSettings = {
+              ...shareStart.audioSettings,
+              source: playbackInput ? "playback input" : undefined,
+              displaySurface: shareStart.displaySurface ?? undefined,
+            };
+            console.info("[AddaRoom] share audio settings", captureSettings);
+            void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
+            const diag = describeShareAudio(captureSettings);
+            const quality = shareAudioQuality(captureSettings);
+            setShareAudioDiag(diag);
+            setShareAudioPoor(quality === "poor");
+            pushToast(
+              quality === "poor" ? "error" : quality === "good" ? "success" : "info",
+              diag,
+              "screen-share-audio",
+            );
+          }
+          if (!audioPublication?.track) {
             pushToast(
               "error",
               isFirefoxBrowser()
-                ? "Firefox shared video only. Open Devices and add a playback input for PC sound."
-                : "The browser shared video only. For YouTube, share its browser tab with “Share tab audio” enabled, or add a playback input in Devices.",
+                ? "Firefox shared video only. For PC sound, select a playback input in Devices before sharing, or use the Movie stream."
+                : "The browser shared video only. Try Entire screen + “Also share system audio” if offered, or share a browser tab with “Share tab audio” enabled.",
               "screen-share-audio",
             );
           }
@@ -2355,12 +2320,12 @@ export function RoomView({
     return (
       <div className="min-h-[100dvh] bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div
-          className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl"
+          className="w-full max-w-md p-6 rounded-xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl"
           role="alertdialog"
           aria-labelledby="exit-title"
           aria-describedby="exit-body"
         >
-          <div className="w-12 h-12 rounded-2xl bg-brand/15 text-brand border border-brand/30 flex items-center justify-center mx-auto mb-4">
+          <div className="w-12 h-12 rounded-xl bg-brand/15 text-brand border border-brand/30 flex items-center justify-center mx-auto mb-4">
             <AlertTriangle className="w-6 h-6" />
           </div>
           <h2 id="exit-title" className="text-xl font-bold text-white mb-2">
@@ -2401,8 +2366,8 @@ export function RoomView({
   if (connectingError) {
     return (
       <div className="min-h-[100dvh] bg-black flex flex-col items-center justify-center safe-area-page text-white">
-        <div className="w-full max-w-md p-6 rounded-2xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl">
-          <div className="w-12 h-12 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center mx-auto mb-4">
+        <div className="w-full max-w-md p-6 rounded-xl bg-[#111111] border border-[#2a2a2a] text-center shadow-2xl">
+          <div className="w-12 h-12 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center mx-auto mb-4">
             <AlertTriangle className="w-6 h-6" />
           </div>
           <h2 className="text-xl font-bold text-white mb-2">Media Connection Error</h2>
@@ -2445,7 +2410,7 @@ export function RoomView({
     return (
       <div className="relative min-h-[100dvh] overflow-hidden bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div className="pointer-events-none absolute -top-32 h-80 w-80 rounded-full bg-brand/10 blur-3xl" />
-        <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-3xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl shadow-brand/5">
+        <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl shadow-brand/5">
           <div className="relative grid h-14 w-14 place-items-center">
             <BrandMark size={52} pulse />
             <Loader2 className="absolute -bottom-1 -right-1 h-4 w-4 animate-spin text-brand" aria-hidden="true" />
@@ -2464,17 +2429,12 @@ export function RoomView({
 
   return (
     <div className="room-shell relative h-[100dvh] min-h-0 w-full overflow-hidden bg-black text-white flex flex-col select-none">
-      {/* Subtle ambient backdrop */}
-      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none" aria-hidden="true">
-        <div className="room-ambient-glow room-ambient-glow--cyan absolute top-0 right-1/4 w-[500px] h-[300px] rounded-full blur-[100px]" />
-        <div className="room-ambient-glow room-ambient-glow--violet absolute bottom-0 left-1/4 w-[600px] h-[300px] rounded-full blur-[120px]" />
-      </div>
 
       {/* Top Header Bar */}
-      <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 backdrop-blur-md z-30 flex-shrink-0">
+      <header className="room-header safe-area-header min-h-14 border-b border-[#2a2a2a] bg-black/90 flex items-center justify-between gap-2 z-30 flex-shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <span className="sm:hidden flex-shrink-0"><BrandLogo size="sm" symbolOnly ariaLabel="Leave room" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
-          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" ariaLabel="Leave room" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
+          <span className="hidden sm:block flex-shrink-0"><BrandLogo size="sm" hideBadge ariaLabel="Leave room" onClick={(e) => { e.preventDefault(); handleLeaveRoom(); }} /></span>
           <div className="h-4 w-[1px] bg-[#2a2a2a] hidden sm:block" />
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -2613,7 +2573,7 @@ export function RoomView({
                 <div
                   role="menu"
                   aria-label="Room options"
-                  className="popover-in absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl border border-[#2a2a2a] bg-[#111111] p-1.5 shadow-2xl"
+                  className="popover-in absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-xl border border-[#2a2a2a] bg-[#111111] p-1.5 shadow-2xl"
                 >
                   <button
                     role="menuitem"
@@ -2860,8 +2820,7 @@ export function RoomView({
                 <select
                   value={shareAudioInputId}
                   onChange={(event) => setShareAudioInputId(event.target.value)}
-                  disabled={isScreenSharing && hasLocalScreenAudio}
-                  aria-label="Screen audio input"
+                  disabled={isScreenSharing}
                   className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand disabled:opacity-50"
                 >
                   <option value="">Browser picker</option>
@@ -2874,20 +2833,13 @@ export function RoomView({
               <p className="mt-1 text-[11px] text-gray-400">
                 To share PC audio through a playback input, route the media player to it and use a separate output for room voices.
               </p>
-              <button
-                type="button"
-                onClick={() => void allowPlaybackInputSelection()}
-                className="mt-1 text-xs font-semibold text-brand"
-              >
-                List playback inputs
-              </button>
-              {isScreenSharing && !hasLocalScreenAudio && playbackInput && (
+              {playbackInputs.length === 0 && (
                 <button
                   type="button"
-                  onClick={() => void handleAddScreenAudio()}
-                  className="mt-2 block rounded-lg border border-brand/40 px-3 py-2 text-xs font-semibold text-brand"
+                  onClick={() => void allowPlaybackInputSelection()}
+                  className="mt-1 text-xs font-semibold text-brand"
                 >
-                  Share playback audio
+                  List playback inputs
                 </button>
               )}
             </div>
@@ -2953,9 +2905,9 @@ export function RoomView({
 
           {shareAudioPoor && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/40 bg-black/95 px-3 py-2 text-xs text-amber-100 shadow-xl" role="alert">
-              <p>⚠️ {shareAudioDiag ?? "Share sound is mono/low-quality"} — voice processing still on, or this browser cannot capture clean stereo. For crystal-clear movie sound: Chrome/Edge/Brave Entire screen + “Also share system audio”, or the 🎬 Movie stream.</p>
+              <p>{shareAudioDiag ?? "Share sound is mono/low-quality"} — voice processing still on, or this browser cannot capture clean stereo. For crystal-clear movie sound: Chrome/Edge/Brave Entire screen + “Also share system audio”, or the Movie stream.</p>
               <div className="mt-1.5 flex gap-2">
-                {isHost && <button onClick={() => setIsMovieStreamOpen(true)} className="rounded-lg bg-brand px-2.5 py-1 font-semibold text-black">Open 🎬 Movie stream</button>}
+                {isHost && <button onClick={() => setIsMovieStreamOpen(true)} className="rounded-lg bg-brand px-2.5 py-1 font-semibold text-black">Open Movie stream</button>}
                 <button onClick={() => setShareAudioPoor(false)} className="rounded-lg bg-white/10 px-2.5 py-1">Dismiss</button>
               </div>
             </div>
@@ -2969,20 +2921,9 @@ export function RoomView({
 
           {screenAudioAvailable === false && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100 shadow-xl flex items-start gap-2" role="status">
-              <div>
-                <p>Video only. Friends cannot hear this screen yet.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsDevicePanelOpen(true);
-                    setIsNetworkPanelOpen(false);
-                    void deviceList.refreshDevices();
-                  }}
-                  className="mt-1 font-semibold underline"
-                >
-                  Add playback audio
-                </button>
-              </div>
+              <span>
+                System audio was not captured. In Chrome, choose a browser tab and enable “Share tab audio”, or select system audio in the picker when available.
+              </span>
               <button
                 onClick={() => setScreenAudioAvailable(null)}
                 className="p-0.5 rounded hover:bg-amber-400/20 flex-shrink-0"
@@ -3013,7 +2954,7 @@ export function RoomView({
           {/* Mobile Drawers (Slide-up bottom sheet for participants, queue & chat) */}
           {mobileDrawer && (
             <div
-              className="fixed inset-0 z-50 lg:hidden bg-black/75 backdrop-blur-sm flex items-end animate-in fade-in duration-200"
+              className="fixed inset-0 z-50 lg:hidden bg-black/75 flex items-end animate-in fade-in duration-200"
               role="dialog"
               aria-modal="true"
               aria-label={
@@ -3226,13 +3167,13 @@ export function RoomView({
       {/* Leave confirmation (custom modal, not native confirm) */}
       {isLeaveConfirmOpen && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm safe-area-dialog"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 safe-area-dialog"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="leave-title"
           aria-describedby="leave-body"
         >
-          <div className="w-full max-w-sm rounded-3xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
+          <div className="w-full max-w-sm rounded-xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
             <h2 id="leave-title" className="text-base font-bold text-white mb-2">
               Leave this room?
             </h2>
@@ -3261,13 +3202,13 @@ export function RoomView({
       {/* Kick confirmation */}
       {pendingKick && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm safe-area-dialog"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 safe-area-dialog"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="kick-title"
           aria-describedby="kick-body"
         >
-          <div className="w-full max-w-sm rounded-3xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
+          <div className="w-full max-w-sm rounded-xl border border-[#2a2a2a] bg-[#111111] p-6 shadow-2xl">
             <h2 id="kick-title" className="text-base font-bold text-white mb-2">
               Remove {pendingKick.displayName}?
             </h2>
@@ -3304,7 +3245,7 @@ export function RoomView({
           <div
             key={toast.id}
             role={toast.kind === "error" ? "alert" : "status"}
-            className={`pointer-events-auto flex w-full items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
+            className={`pointer-events-auto flex w-full items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs shadow-2xl ${
               toast.kind === "error"
                 ? "border-rose-500/40 bg-rose-950/90 text-rose-100"
                 : toast.kind === "success"

@@ -70,11 +70,11 @@ const OverlayMessage = memo(function OverlayMessage({
           size={42}
           className="shrink-0 border border-white/20 shadow-md"
         />
-        {/* No backdrop-blur: a static blur under an animating opacity
+        {/* No: a static blur under an animating opacity
             forces a repaint every frame on mobile GPUs. The bubble
             backgrounds are already near-opaque, so the look is the same. */}
         <div
-          className={`flex min-w-0 flex-col px-4 py-2.5 rounded-2xl shadow-lg border ${
+          className={`flex min-w-0 flex-col px-4 py-2.5 rounded-xl shadow-lg border ${
             onRight ? "rounded-tr-md" : "rounded-tl-md"
           } ${
             isMe

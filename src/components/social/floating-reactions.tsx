@@ -38,7 +38,7 @@ export function FloatingReactions({ reactions }: FloatingReactionsProps) {
           <span className="text-4xl drop-shadow-lg filter transition-transform">
             {item.emoji}
           </span>
-          <span className="mt-1 px-2 py-0.5 text-[11px] font-semibold text-white/90 bg-slate-900/80 rounded-full border border-white/10 backdrop-blur-sm shadow-md">
+          <span className="mt-1 px-2 py-0.5 text-[11px] font-semibold text-white/90 bg-slate-900/80 rounded-full border border-white/10 shadow-md">
             {item.senderName}
           </span>
         </div>

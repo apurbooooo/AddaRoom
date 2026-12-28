@@ -94,7 +94,7 @@ export function MediaStage({
   if (!currentItem) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center gap-4 text-center p-6">
-        <div className="p-5 rounded-2xl bg-[#1a1a1a] border border-[#2a2a2a]">
+        <div className="p-5 rounded-xl bg-[#1a1a1a] border border-[#2a2a2a]">
           <Tv className="w-10 h-10 text-gray-300" />
         </div>
         <div>
@@ -141,7 +141,7 @@ export function MediaStage({
       <button
         type="button"
         onClick={toggleFullscreen}
-        className={`absolute z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-opacity ${isFullscreen ? `bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}` : "right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(0.75rem+env(safe-area-inset-top,0px))]"}`}
+        className={`absolute z-50 flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg transition-opacity ${isFullscreen ? `bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}` : "right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(0.75rem+env(safe-area-inset-top,0px))]"}`}
         aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
       >
         {isFullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}

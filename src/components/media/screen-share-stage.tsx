@@ -22,7 +22,7 @@ import {
     type ZoomerPresence,
 } from "@/lib/viewing-options";
 import { fullscreenStrategy } from "@/lib/mobile-support";
-import { attachRampVolume } from "@/lib/share-audio-output";
+import { attachRampVolume, ensureShareAudioLimiter, resumeShareAudio, shareAudioContextRunning } from "@/lib/share-audio-output";
 import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "./share-quality-picker";
 import { useEffect, useRef, useState } from "react";
@@ -88,18 +88,12 @@ export function ScreenShareStage({
     const attachStartedAtRef = useRef(0);
     const playShareAudio = () => {
         const audio = audioRef.current;
-        const source = audio?.srcObject;
-        if (!audio || !(source instanceof MediaStream) || !source.getAudioTracks().length) return;
-        // Keep live WebRTC tracks on the native element. Routing them
-        // through createMediaElementSource can bypass the selected output
-        // or leave the Web Audio graph silent despite incoming packets.
-        void audio.play().then(
-            () => { if (audioRef.current === audio && audio.srcObject === source) setNeedsTapForSound(false); },
-            (error: unknown) => {
-                if (audioRef.current === audio && audio.srcObject === source &&
-                    (error as DOMException | undefined)?.name !== "AbortError") setNeedsTapForSound(true);
-            },
-        );
+        if (!audio) return;
+        ensureShareAudioLimiter(audio);
+        void resumeShareAudio(audio);
+        audio.play()
+            .then(() => setNeedsTapForSound(!shareAudioContextRunning(audio)))
+            .catch(() => setNeedsTapForSound(true));
     };
 
     const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -205,20 +199,14 @@ export function ScreenShareStage({
 
         const handleTrackUnsubscribed = (track: any) => {
             if (track.source === Track.Source.ScreenShare && videoRef.current) track.detach(videoRef.current);
-            if (track.source === Track.Source.ScreenShareAudio && audioRef.current) {
-                track.detach(audioRef.current);
-                setNeedsTapForSound(false);
-            }
+            if (track.source === Track.Source.ScreenShareAudio && audioRef.current) track.detach(audioRef.current);
         };
         const handleTrackPublished = (publication: any) => {
             if (publication?.source === Track.Source.ScreenShare || publication?.source === Track.Source.ScreenShareAudio) attachTrack();
         };
         const handleTrackUnpublished = (publication: any) => {
             if (publication?.source === Track.Source.ScreenShare && videoRef.current) publication.track?.detach(videoRef.current);
-            if (publication?.source === Track.Source.ScreenShareAudio && audioRef.current) {
-                publication.track?.detach(audioRef.current);
-                setNeedsTapForSound(false);
-            }
+            if (publication?.source === Track.Source.ScreenShareAudio && audioRef.current) publication.track?.detach(audioRef.current);
         };
 
         participant.on("trackSubscribed", handleTrackSubscribed);
@@ -567,8 +555,8 @@ export function ScreenShareStage({
             ref={containerRef}
             data-zoom-stage
             onPointerMove={revealControls}
+            onPointerDown={() => { if (!isLocal) playShareAudio(); }}
             onClick={(event) => {
-                if (!isLocal && needsTapForSound) playShareAudio();
                 // Tap the video/stage itself toggles chrome in fullscreen;
                 // taps on buttons/inputs keep their own behavior.
                 if (!isFullscreen) return;
@@ -578,7 +566,7 @@ export function ScreenShareStage({
                     setShowControls((visible) => !visible);
                 }
             }}
-            className={`relative w-full h-full rounded-2xl overflow-hidden bg-black flex items-center justify-center border border-[#252525] shadow-2xl group ${
+            className={`relative w-full h-full rounded-xl overflow-hidden bg-black flex items-center justify-center border border-[#252525] shadow-2xl group ${
                 isPseudoFullscreen
                     ? "screen-share-pseudo-fullscreen"
                     : isNativeFullscreen
@@ -600,8 +588,8 @@ export function ScreenShareStage({
                     onPointerCancel={handleZoomPointerEnd}
                 />
             ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,#12202a_0%,#070707_70%)] px-6 text-center">
-                    <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-brand/30 bg-brand/10 text-brand">
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0a141b] px-6 text-center">
+                    <span className="flex h-16 w-16 items-center justify-center rounded-xl border border-brand/30 bg-brand/10 text-brand">
                         <MonitorUp className="h-8 w-8" aria-hidden />
                     </span>
                     <p className="text-lg font-bold text-white">You&apos;re sharing your screen</p>
@@ -628,7 +616,7 @@ export function ScreenShareStage({
             {!isLocal && needsTapForSound && !isMuted && (
                 <button
                     type="button"
-                    onClick={(event) => { event.stopPropagation(); playShareAudio(); }}
+                    onClick={playShareAudio}
                     className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-brand/40 bg-black/85 px-4 py-2 text-xs font-semibold text-brand shadow-lg"
                     aria-label="Tap for sound"
                 >
@@ -642,9 +630,9 @@ export function ScreenShareStage({
             {/* Top Floating Controls Bar */}
             <div className={`absolute top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] flex items-center justify-between z-40 pointer-events-none transition-opacity ${isFullscreen && !showControls ? "opacity-0 [&_*]:pointer-events-none" : "opacity-100"}`}>
                 <div className="flex items-center gap-2 pointer-events-auto">
-                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-xs font-semibold text-white shadow-lg">
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs font-semibold text-white shadow-lg">
                         <Monitor className="w-4 h-4 text-brand" />
-                        <span>{isMovieStream ? (participant.name || "🎬 Movie") : <>{participant.name || participant.identity}&apos;s Screen</>}</span>
+                        <span>{isMovieStream ? (participant.name || "Movie") : <>{participant.name || participant.identity}&apos;s Screen</>}</span>
                         {isLocal && (
                             <span className="text-[10px] bg-violet-500/20 text-violet-200 px-1.5 py-0.5 rounded">
                                 Sharing
@@ -653,7 +641,7 @@ export function ScreenShareStage({
                     </div>
 
                     {/* Actual stream resolution and FPS badge */}
-                    <div className={`hidden sm:flex min-w-[5.5rem] justify-center items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-[11px] font-mono text-emerald-400 shadow-lg ${actualResolution ? "" : "invisible"}`} aria-hidden={!actualResolution}>
+                    <div className={`hidden sm:flex min-w-[5.5rem] justify-center items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950/80 border border-white/10 text-[11px] font-mono text-emerald-400 shadow-lg ${actualResolution ? "" : "invisible"}`} aria-hidden={!actualResolution}>
                         <span>{actualResolution ? `${actualResolution.width}x${actualResolution.height}` : "0000x0000"}</span>
                     </div>
                 </div>
@@ -661,7 +649,7 @@ export function ScreenShareStage({
                 <div className={`flex items-center gap-1.5 pointer-events-auto ${showChat ? "invisible" : ""}`}>
                     <button
                         onClick={() => { setShowChat((visible) => !visible); onOpenChat(); }}
-                        className="relative p-2 rounded-xl bg-black/80 hover:bg-[#202020] border border-white/10 backdrop-blur-md text-white shadow-lg min-w-11 min-h-11"
+                        className="relative p-2 rounded-xl bg-black/80 hover:bg-[#202020] border border-white/10 text-white shadow-lg min-w-11 min-h-11"
                         title={showChat ? "Close chat" : "Open chat"}
                         aria-label={showChat ? "Close chat" : "Open chat"}
                     >
@@ -671,7 +659,7 @@ export function ScreenShareStage({
                     {/* Viewing options: ducking, chat overlay, notifications */}
                     <button
                         onClick={() => setShowOptions((visible) => !visible)}
-                        className="flex min-h-11 items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-xs font-medium text-slate-200 transition-colors shadow-lg"
+                        className="flex min-h-11 items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 text-xs font-medium text-slate-200 transition-colors shadow-lg"
                         title="Viewing options"
                         aria-label="Viewing options"
                         aria-expanded={showOptions}
@@ -684,7 +672,7 @@ export function ScreenShareStage({
                     {!isLocal && (
                         <button
                             onClick={() => setIsMuted(prev => !prev)}
-                            className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-slate-200 transition-colors shadow-lg"
+                            className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 text-slate-200 transition-colors shadow-lg"
                             title={isMuted ? "Unmute Screen Audio" : "Mute Screen Audio"}
                             aria-label={isMuted ? "Unmute screen audio" : "Mute screen audio"}
                             aria-pressed={isMuted}
@@ -698,7 +686,7 @@ export function ScreenShareStage({
                     {renderLiveVideo && (
                     <button
                         onClick={toggleFullscreen}
-                        className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-md text-slate-200 transition-colors shadow-lg"
+                        className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 text-slate-200 transition-colors shadow-lg"
                         title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
                         aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
                     >
@@ -722,7 +710,7 @@ export function ScreenShareStage({
                 <div className={`absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] right-[max(0.75rem,env(safe-area-inset-right,0px))] z-50 flex items-center gap-2 transition-opacity ${showControls ? "opacity-100" : "pointer-events-none opacity-0"}`}>
                     <button
                         onClick={toggleFullscreen}
-                        className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
+                        className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-black/85 px-3 py-2 text-xs font-semibold text-white shadow-lg"
                         aria-label="Exit fullscreen"
                     >
                         <Minimize2 className="h-4 w-4" aria-hidden /> Exit
@@ -731,7 +719,7 @@ export function ScreenShareStage({
                         {onToggleMic && (
                             <button
                                 onClick={onToggleMic}
-                                className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 shadow-lg backdrop-blur-md ${isMicEnabled ? "bg-black/85 text-white" : "bg-rose-600 text-white"}`}
+                                className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 shadow-lg ${isMicEnabled ? "bg-black/85 text-white" : "bg-rose-600 text-white"}`}
                                 aria-label={isMicEnabled ? "Mute microphone" : "Unmute microphone"}
                                 aria-pressed={!isMicEnabled}
                             >
@@ -740,7 +728,7 @@ export function ScreenShareStage({
                         )}
                         <button
                             onClick={() => { setShowChat((visible) => !visible); onOpenChat(); }}
-                            className="relative flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg backdrop-blur-md"
+                            className="relative flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg"
                             aria-label={showChat ? "Close chat" : "Open chat"}
                         >
                             <MessageSquare className="h-5 w-5" aria-hidden />
@@ -749,7 +737,7 @@ export function ScreenShareStage({
                         {!isLocal && (
                             <button
                                 onClick={() => setIsMuted((prev) => !prev)}
-                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg backdrop-blur-md"
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/15 bg-black/85 text-white shadow-lg"
                                 aria-label={isMuted ? "Unmute screen audio" : "Mute screen audio"}
                                 aria-pressed={isMuted}
                             >
@@ -759,7 +747,7 @@ export function ScreenShareStage({
                         {onLeaveRoom && (
                             <button
                                 onClick={onLeaveRoom}
-                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-rose-500/40 bg-rose-600/25 text-rose-200 shadow-lg backdrop-blur-md"
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-rose-500/40 bg-rose-600/25 text-rose-200 shadow-lg"
                                 aria-label="Leave room"
                             >
                                 <PhoneOff className="h-5 w-5" aria-hidden />
@@ -777,7 +765,7 @@ export function ScreenShareStage({
                 </p>
             )}
             {!isLocal && zoomedIn && zoomBadgeVisible && (
-                <div className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                <div className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg">
                     <Search className="h-3.5 w-3.5 text-brand" aria-hidden />
                     {Math.round(zoom.scale * 100)}%
                     <button onClick={resetZoom} className="rounded-full bg-white/10 px-2 py-0.5 hover:bg-white/20" aria-label="Reset zoom">
@@ -789,7 +777,7 @@ export function ScreenShareStage({
             {isLocal && zoomers.length > 0 && (
                 <div className="absolute left-[max(0.75rem,env(safe-area-inset-left,0px))] top-16 z-40 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5" role="status" aria-label="Viewers zooming in">
                     {zoomers.map((zoomer) => (
-                        <span key={zoomer.identity} className="flex items-center gap-1.5 rounded-xl border border-brand/30 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
+                        <span key={zoomer.identity} className="flex items-center gap-1.5 rounded-xl border border-brand/30 bg-black/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg">
                             <Search className="h-3.5 w-3.5 text-brand" aria-hidden />
                             {zoomer.name} is zooming in
                         </span>
@@ -799,7 +787,7 @@ export function ScreenShareStage({
 
             {showOptions && (
                 <section
-                    className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-[60] flex max-h-[calc(100dvh-5.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(20rem,calc(100%-1.5rem))] flex-col rounded-2xl border border-white/15 bg-black/90 shadow-2xl backdrop-blur-xl"
+                    className="absolute right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] z-[60] flex max-h-[calc(100dvh-5.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] w-[min(20rem,calc(100%-1.5rem))] flex-col rounded-xl border border-white/15 bg-black/90 shadow-2xl"
                     aria-label="Viewing options"
                 >
                     <header className="flex shrink-0 items-center justify-between px-4 pt-4 pb-2">
@@ -869,7 +857,7 @@ export function ScreenShareStage({
             {isLocal && onChangeQualityMode && (
                 <div className="absolute bottom-3 left-3 z-40">
                     {showQualityPicker && (
-                        <div className="absolute bottom-full left-0 mb-2 w-[min(21rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto scrollable-panel rounded-2xl border border-[#2a2a2a] bg-[#111111] p-3 shadow-2xl">
+                        <div className="absolute bottom-full left-0 mb-2 w-[min(21rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto scrollable-panel rounded-xl border border-[#2a2a2a] bg-[#111111] p-3 shadow-2xl">
                             <ShareQualityPicker
                                 qualityMode={qualityMode}
                                 isSharing
@@ -882,7 +870,7 @@ export function ScreenShareStage({
                         onClick={() => setShowQualityPicker((v) => !v)}
                         aria-expanded={showQualityPicker}
                         aria-label={`Share quality: ${shareQualityOption(qualityMode).name} ${shareQualityOption(qualityMode).spec}. Change quality`}
-                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs font-semibold text-gray-100 backdrop-blur-md transition-colors hover:bg-black"
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/85 px-3 py-2 text-xs font-semibold text-gray-100 transition-colors hover:bg-black"
                     >
                         <Monitor className="h-3.5 w-3.5 text-brand" aria-hidden />
                         {shareQualityOption(qualityMode).name} · {shareQualityOption(qualityMode).spec}
@@ -892,7 +880,7 @@ export function ScreenShareStage({
             )}
 
             {showChat && (
-                <section className={`absolute z-[60] right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] w-[min(22rem,calc(100%-1.5rem))] flex flex-col rounded-2xl border border-white/15 bg-black/80 backdrop-blur-xl shadow-2xl ${isFullscreen ? "bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]" : "bottom-3 max-h-[min(34rem,calc(100%-5rem))]"}`} aria-label="Screen share chat">
+                <section className={`absolute z-[60] right-[max(0.75rem,env(safe-area-inset-right,0px))] top-[calc(4rem+env(safe-area-inset-top,0px))] w-[min(22rem,calc(100%-1.5rem))] flex flex-col rounded-xl border border-white/15 bg-black/80 shadow-2xl ${isFullscreen ? "bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]" : "bottom-3 max-h-[min(34rem,calc(100%-5rem))]"}`} aria-label="Screen share chat">
                     <header className="h-12 flex items-center justify-between px-3 border-b border-white/10 shrink-0">
                         <div className="text-sm font-semibold">Messages ({messages.length})</div>
                         <button onClick={() => setShowChat(false)} className="min-w-11 min-h-11 grid place-items-center rounded-xl border border-white/15 bg-white/10 text-gray-100 hover:bg-white/20 hover:text-white" aria-label="Close chat" title="Close chat"><X className="w-5 h-5" /></button>

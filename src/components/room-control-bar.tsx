@@ -22,7 +22,7 @@ import {
   Settings2,
   Maximize2,
   Minimize2,
-  Sparkles,
+  AudioLines,
   Check,
   Loader2,
   X,
@@ -304,7 +304,7 @@ export function RoomControlBar({
   };
 
   return (
-    <footer className="room-control-dock safe-area-footer relative bg-black/95 border-t border-[#2a2a2a] py-2.5 sm:py-3 backdrop-blur-md select-none z-30"
+    <footer className="room-control-dock safe-area-footer relative bg-black/95 border-t border-[#2a2a2a] py-2.5 sm:py-3 select-none z-30"
       style={{ paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom, 0px))" }}
     >
       {/* Mobile Screen share warning toast */}
@@ -322,7 +322,7 @@ export function RoomControlBar({
         align="center"
         width={392}
         ariaLabel="Reactions"
-        className="flex flex-wrap items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#111111] border border-[#2a2a2a] shadow-2xl backdrop-blur-md"
+        className="flex flex-wrap items-center justify-center gap-1.5 p-1.5 rounded-xl bg-[#111111] border border-[#2a2a2a] shadow-2xl"
       >
           {reactionsList.map((emoji) => (
             <button
@@ -367,7 +367,7 @@ export function RoomControlBar({
           align="center"
           width={340}
           ariaLabel="Screen share quality"
-          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl"
+          className="rounded-xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl"
         >
           <ShareQualityPicker
             qualityMode={qualityMode}
@@ -388,7 +388,7 @@ export function RoomControlBar({
           width={340}
           role="dialog"
           ariaLabel="Microphone Audio Settings"
-          className="rounded-2xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl text-left"
+          className="rounded-xl bg-[#111111] border border-[#2a2a2a] p-3 shadow-2xl text-left"
         >
           <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#2a2a2a]">
             <p className="text-[13px] font-bold text-white flex items-center gap-1.5">
@@ -406,7 +406,7 @@ export function RoomControlBar({
 
           <div className="mt-2.5 space-y-2 text-xs">
             {/* Microphone: meter + device in one compact card */}
-            <div className="rounded-xl border border-brand/20 bg-gradient-to-br from-brand/[0.07] to-violet-500/[0.05] px-2.5 py-2 space-y-1.5">
+            <div className="rounded-xl border border-brand/20 bg-[#0d1220] px-2.5 py-2 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-white flex items-center gap-1.5">
                   <MicIcon className="w-3.5 h-3.5 text-brand" /> Microphone input
@@ -425,7 +425,7 @@ export function RoomControlBar({
                             ? "bg-rose-400"
                             : i > 15
                               ? "bg-amber-300"
-                              : "bg-gradient-to-t from-cyan-500 to-brand"
+                              : "bg-brand"
                           : "bg-white/[0.08]"
                       }`}
                     />
@@ -452,12 +452,12 @@ export function RoomControlBar({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border ${krispOn ? "bg-brand/15 border-brand/30 text-brand" : "bg-white/[0.04] border-white/10 text-gray-400"}`}>
-                      <Sparkles className="w-3.5 h-3.5" />
+                      <AudioLines className="w-3.5 h-3.5" />
                     </span>
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-white flex items-center gap-1.5">
                         Noise Cancellation
-                        <span className="text-[8px] font-bold uppercase px-1 py-px rounded bg-brand/10 text-brand border border-brand/20">AI</span>
+                        <span className="text-[9px] font-semibold uppercase text-brand">AI</span>
                       </p>
                       <p className="text-[10px] text-gray-400 truncate">Your voice only — everything else gone</p>
                     </div>
@@ -623,7 +623,7 @@ export function RoomControlBar({
               onClick={() => setShowAudioSettings((prev) => !prev)}
               onMouseEnter={() => onPreloadKrisp?.()}
               onFocus={() => onPreloadKrisp?.()}
-              className="relative flex items-center gap-1.5 px-2.5 py-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex-shrink-0"
+              className="relative flex items-center gap-1.5 px-2.5 py-3 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex-shrink-0"
               title="Microphone and Audio Settings"
               aria-label="Microphone and Audio Settings"
               aria-expanded={showAudioSettings}
@@ -639,7 +639,7 @@ export function RoomControlBar({
             onMouseEnter={() => onPreloadKrisp?.()}
             onFocus={() => onPreloadKrisp?.()}
             aria-pressed={noiseCancellationOn}
-            className={`flex items-center gap-1.5 px-2.5 py-3 rounded-2xl transition-colors min-w-[48px] min-h-[48px] flex-shrink-0 ${
+            className={`flex items-center gap-1.5 px-2.5 py-3 rounded-xl transition-colors min-w-[48px] min-h-[48px] flex-shrink-0 ${
 noiseCancellationOn
                 ? "bg-brand/20 text-brand border border-brand/50 hover:bg-brand/30"
                 : "bg-[#1a1a1a] text-gray-300 border border-[#2a2a2a] hover:bg-[#2a2a2a]"
@@ -647,7 +647,7 @@ noiseCancellationOn
             title={noiseCancellationOn ? "Noise cancellation on — tap to turn off" : "Noise cancellation off — tap to turn on"}
             aria-label={noiseCancellationOn ? "Noise cancellation on" : "Noise cancellation off"}
           >
-            {noiseCancellationOn ? <Sparkles className="w-5 h-5 text-brand" /> : <EarOff className="w-5 h-5" />}
+            {noiseCancellationOn ? <AudioLines className="w-5 h-5 text-brand" /> : <EarOff className="w-5 h-5" />}
             <span className="hidden lg:inline text-xs font-semibold whitespace-nowrap">{noiseCancellationOn ? "Quiet on" : "Quiet off"}</span>
           </button>
 
@@ -655,7 +655,7 @@ noiseCancellationOn
           <button
             onClick={onToggleMic}
             disabled={!isMicAllowed && !isMicEnabled}
-            className={`p-3 rounded-2xl transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0 ${
+            className={`p-3 rounded-xl transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0 ${
               isMicEnabled
                 ? "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-white border border-[#2a2a2a]"
                 : "bg-rose-600 hover:bg-rose-500 text-white"
@@ -673,7 +673,7 @@ noiseCancellationOn
               className={`p-3 transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
                 onFlipCamera && isVideoEnabled
                   ? "rounded-l-2xl"
-                  : "rounded-2xl"
+                  : "rounded-xl"
               } ${
                 isVideoEnabled
                   ? "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-white border border-[#2a2a2a]"
@@ -703,7 +703,7 @@ noiseCancellationOn
             <button
               onClick={handleScreenShareClick}
               disabled={!isScreenShareAllowed && !isScreenSharing}
-              className={`p-3 ${shareSupport.supported ? "rounded-l-2xl" : "rounded-2xl opacity-60"} transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
+              className={`p-3 ${shareSupport.supported ? "rounded-l-2xl" : "rounded-xl opacity-60"} transition-all shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
                 isScreenSharing
                   ? "bg-brand hover:bg-cyan-300 text-black"
                   : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a]"
@@ -735,7 +735,7 @@ noiseCancellationOn
           <button
             ref={reactionsDesktopRef}
             onClick={() => setShowReactions((prev) => !prev)}
-            className="p-3 rounded-2xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0"
+            className="p-3 rounded-xl bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a] shadow-md transition-colors min-w-[48px] min-h-[48px] flex items-center justify-center flex-shrink-0"
             title="Send Reaction"
             aria-label="Send reaction or raise hand"
             aria-expanded={showReactions}
@@ -760,7 +760,7 @@ noiseCancellationOn
           <button
             onClick={onToggleChat}
             aria-label={isChatOpen ? "Close room chat" : unreadCount > 0 ? `Open room chat, ${unreadCount} unread messages` : "Open room chat"}
-            className={`relative p-3 rounded-2xl transition-colors shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
+            className={`relative p-3 rounded-xl transition-colors shadow-md min-w-[48px] min-h-[48px] flex items-center justify-center ${
               isChatOpen
                 ? "bg-brand text-black"
                 : "bg-[#1a1a1a] hover:bg-[#2a2a2a] text-gray-200 border border-[#2a2a2a]"
@@ -779,7 +779,7 @@ noiseCancellationOn
           <button
             onClick={onLeaveRoom}
             aria-label="Leave room"
-            className="p-3 rounded-2xl bg-rose-600/20 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white transition-all shadow-md group min-w-[48px] min-h-[48px] flex items-center justify-center"
+            className="p-3 rounded-xl bg-rose-600/20 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white transition-all shadow-md group min-w-[48px] min-h-[48px] flex items-center justify-center"
             title="Leave Room"
           >
             <PhoneOff className="w-5 h-5 transition-transform group-hover:scale-110" />
@@ -793,7 +793,7 @@ noiseCancellationOn
         <button
           onClick={onToggleMic}
           disabled={!isMicAllowed && !isMicEnabled}
-          className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
+          className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
             isMicEnabled
               ? "bg-[#1a1a1a] text-white border border-[#2a2a2a] active:bg-[#252525]"
               : "bg-rose-600 text-white active:bg-rose-700"
@@ -808,7 +808,7 @@ noiseCancellationOn
         <div className="relative flex items-center flex-shrink-0">
           <button
             onClick={onToggleVideo}
-            className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all shadow-md ${
+            className={`min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl flex items-center justify-center transition-all shadow-md ${
               isVideoEnabled
                 ? "bg-[#1a1a1a] text-white border border-[#2a2a2a] active:bg-[#252525]"
                 : "bg-rose-600 text-white active:bg-rose-700"
@@ -833,7 +833,7 @@ noiseCancellationOn
         {/* 3. Chat */}
         <button
           onClick={onToggleChat}
-          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
+          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl flex items-center justify-center transition-all flex-shrink-0 shadow-md ${
             isChatOpen
               ? "bg-brand text-black"
               : "bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] active:bg-[#252525]"
@@ -853,7 +853,7 @@ noiseCancellationOn
         <button
           ref={reactionsMobileRef}
           onClick={() => setShowReactions((prev) => !prev)}
-          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl flex items-center justify-center transition-colors flex-shrink-0 shadow-md ${
+          className={`relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl flex items-center justify-center transition-colors flex-shrink-0 shadow-md ${
             showReactions
               ? "bg-[#252525] border-brand/50 text-white"
               : "bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] active:bg-[#252525]"
@@ -873,7 +873,7 @@ noiseCancellationOn
         {/* 5. More Options ("...") */}
         <button
           onClick={() => setShowMobileMore(true)}
-          className="relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] flex items-center justify-center transition-colors flex-shrink-0 shadow-md active:bg-[#252525]"
+          className="relative min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl bg-[#1a1a1a] text-gray-200 border border-[#2a2a2a] flex items-center justify-center transition-colors flex-shrink-0 shadow-md active:bg-[#252525]"
           title="More room options"
           aria-label="More room options"
         >
@@ -883,7 +883,7 @@ noiseCancellationOn
         {/* 6. Leave Room */}
         <button
           onClick={onLeaveRoom}
-          className="min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-2xl bg-rose-600/25 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white flex items-center justify-center transition-all shadow-md flex-shrink-0 active:scale-95"
+          className="min-w-11 min-h-11 w-11 h-11 min-[420px]:w-12 min-[420px]:h-12 rounded-xl bg-rose-600/25 hover:bg-rose-600 border border-rose-600/40 text-rose-300 hover:text-white flex items-center justify-center transition-all shadow-md flex-shrink-0 active:scale-95"
           title="Leave room"
           aria-label="Leave room"
         >
@@ -894,7 +894,7 @@ noiseCancellationOn
       {/* Mobile "More Options" Sheet */}
       {showMobileMore && (
         <div
-          className="fixed inset-0 z-50 sm:hidden bg-black/75 backdrop-blur-sm flex items-end animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 sm:hidden bg-black/75 flex items-end animate-in fade-in duration-150"
           role="dialog"
           aria-modal="true"
           aria-label="More room options"
@@ -931,15 +931,15 @@ noiseCancellationOn
                 </p>
 
                 {/* Krisp AI Tile */}
-                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
+                <div className="px-3 py-2.5 rounded-xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-brand/10 text-brand flex items-center justify-center flex-shrink-0 border border-brand/20">
-                      <Sparkles className="w-4 h-4" />
+                      <AudioLines className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <p className="font-semibold text-white text-xs">Noise Cancellation</p>
-                        <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
+                        <span className="text-[9px] font-semibold uppercase text-brand">
                           AI
                         </span>
                       </div>
@@ -981,7 +981,7 @@ noiseCancellationOn
                 <p className="text-[10px] font-bold uppercase tracking-wider text-gray-300">
                   Sharing & Media
                 </p>
-                <div className="px-3 py-2.5 rounded-2xl bg-black border border-[#262626] flex items-center justify-between gap-3">
+                <div className="px-3 py-2.5 rounded-xl bg-black border border-[#262626] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#1a1a1a] text-gray-300 flex items-center justify-center flex-shrink-0 border border-[#333]">
                       <Monitor className="w-4 h-4 text-brand" />
@@ -1019,7 +1019,7 @@ noiseCancellationOn
               {/* Share quality (same picker as desktop; hidden where
                   screen capture itself is unavailable) */}
               {shareSupport.supported && (
-              <div className="rounded-2xl border border-[#262626] bg-black p-3">
+              <div className="rounded-xl border border-[#262626] bg-black p-3">
                 <ShareQualityPicker
                   qualityMode={qualityMode}
                   isSharing={isScreenSharing}
@@ -1037,7 +1037,7 @@ noiseCancellationOn
                   {/* Sound FX */}
                   <button
                     onClick={handleToggleSound}
-                    className="p-3 rounded-2xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
+                    className="p-3 rounded-xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
                   >
                     {soundOn ? <Volume2 className="w-4 h-4 text-brand" /> : <VolumeX className="w-4 h-4 text-gray-300" />}
                     <div>
@@ -1052,7 +1052,7 @@ noiseCancellationOn
                       setShowMobileMore(false);
                       onToggleFullscreen();
                     }}
-                    className="p-3 rounded-2xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
+                    className="p-3 rounded-xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
                   >
                     {isFullscreen ? <Minimize2 className="w-4 h-4 text-brand" /> : <Maximize2 className="w-4 h-4 text-gray-300" />}
                     <div>
@@ -1067,7 +1067,7 @@ noiseCancellationOn
                       setShowMobileMore(false);
                       onOpenInvite();
                     }}
-                    className="p-3 rounded-2xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
+                    className="p-3 rounded-xl bg-black border border-[#262626] flex items-center gap-2 text-left hover:bg-[#151515] transition-colors"
                   >
                     <Share2 className="w-4 h-4 text-brand" />
                     <div>
@@ -1083,7 +1083,7 @@ noiseCancellationOn
                         setShowMobileMore(false);
                         onOpenHostControls();
                       }}
-                      className="p-3 rounded-2xl bg-violet-500/10 border border-violet-400/25 flex items-center gap-2 text-left hover:bg-violet-500/15 transition-colors"
+                      className="p-3 rounded-xl bg-violet-500/10 border border-violet-400/25 flex items-center gap-2 text-left hover:bg-violet-500/15 transition-colors"
                     >
                       <Crown className="w-4 h-4 text-violet-300" />
                       <div>

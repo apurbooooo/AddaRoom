@@ -6,6 +6,7 @@ interface BrandLogoProps {
   size?: "sm" | "md" | "lg";
   withTagline?: boolean;
   symbolOnly?: boolean;
+  hideBadge?: boolean;
   className?: string;
   /** Override when onClick does something other than go home (e.g. leave room). */
   ariaLabel?: string;
@@ -25,7 +26,7 @@ const sizes = {
   lg: { height: 44, fullWidth: 183 },
 };
 
-export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", ariaLabel = "AddaRoom Home", onClick }: BrandLogoProps) {
+export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, hideBadge = false, className = "", ariaLabel = "AddaRoom Home", onClick }: BrandLogoProps) {
   const current = sizes[size];
 
   return (
@@ -106,9 +107,11 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
       )}
       {!symbolOnly && (
         <div className="flex flex-col min-w-0">
-          <span className="hidden sm:inline-flex w-fit px-1.5 py-0.5 rounded-full border border-brand/20 bg-brand/10 text-[9px] font-bold uppercase tracking-[.16em] text-brand">
-            FOSS
-          </span>
+          {!hideBadge && (
+            <span className="hidden sm:inline-flex w-fit px-1.5 py-0.5 rounded-full border border-brand/20 bg-brand/10 text-[9px] font-bold uppercase tracking-[.16em] text-brand">
+              FOSS
+            </span>
+          )}
           {withTagline && <span className="text-xs text-gray-400 font-medium truncate">Your Circle. Your Room. Your Adda.</span>}
         </div>
       )}

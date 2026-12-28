@@ -12,7 +12,7 @@ interface MovieStreamDialogProps {
   roomCode: string;
   participantId: string;
   sessionSecret: string;
-  /** True while the 🎬 Movie participant is actually in the room. */
+  /** True while the Movie participant is actually in the room. */
   isMovieInRoom: boolean;
   onNotify?: (message: string) => void;
 }
@@ -161,7 +161,7 @@ export function MovieStreamDialog({
         ? "The stream hit an error. Check the ffmpeg window, then create a fresh command if needed."
         : effectiveStatus === "complete"
           ? "The stream ended (ffmpeg finished or stopped)."
-          : "Waiting for ffmpeg to connect — the 🎬 Movie tile appears when it does.";
+          : "Waiting for ffmpeg to connect — the Movie tile appears when it does.";
 
   const handleCopy = async () => {
     if (!command) return;
@@ -176,14 +176,14 @@ export function MovieStreamDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 max-sm:items-end max-sm:p-0 safe-area-dialog-top"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-150 max-sm:items-end max-sm:p-0 safe-area-dialog-top"
       {...modal.backdropProps}
     >
       <div
         ref={modal.dialogRef}
         {...modal.dialogProps}
         aria-label="Stream a movie file"
-        className="relative w-full max-w-xl rounded-2xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto scrollable-panel max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+        className="relative w-full max-w-xl rounded-xl bg-[#111111] border border-[#2a2a2a] p-6 shadow-2xl text-white max-h-[90dvh] overflow-y-auto scrollable-panel max-sm:max-w-none max-sm:rounded-t-3xl max-sm:rounded-b-none max-sm:border-b-0 max-sm:px-4 max-sm:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
       >
         <button
           onClick={onClose}
@@ -211,7 +211,7 @@ export function MovieStreamDialog({
             Replace <span className="font-mono text-gray-100">movie.mkv</span> with your file&apos;s
             path and run the command in a terminal. Keep that window open while watching.
           </li>
-          <li>The 🎬 Movie tile appears on stage for everyone, in sync, with sound.</li>
+          <li>The Movie tile appears on stage for everyone, in sync, with sound.</li>
         </ol>
 
         {error && (
