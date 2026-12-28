@@ -102,7 +102,7 @@ describe("branded QR", () => {
   it("renders an SVG data URL with the logo badge", () => {
     const dataUrl = brandedQrDataUrl(url);
     expect(dataUrl.startsWith("data:image/svg+xml")).toBe(true);
-    expect(decodeURIComponent(dataUrl)).toContain("#a855f7");
+    expect(decodeURIComponent(dataUrl)).toContain("#E05A47");
   });
 
   it.each([120, 160, 240, 480])("decodes back to the join URL at %ipx (invite renders 160px)", (px) => {

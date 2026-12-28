@@ -39,13 +39,23 @@ describe("Avatar Catalog and System", () => {
     }
   });
 
-  it("verifies AddaRoom brand logo exists on disk in public/brand/addaroom-logo.svg", () => {
-    const logoPath = path.join(process.cwd(), "public/brand/addaroom-logo.svg");
-    expect(fs.existsSync(logoPath), "Logo file missing").toBe(true);
-    const content = fs.readFileSync(logoPath, "utf-8");
-    expect(content).toContain("<svg");
-    expect(content).toContain("</svg>");
-    expect(content).not.toContain("<script");
+  it("verifies the 5 AddaRoom logo SVGs exist in public/logos/ and are safe", () => {
+    for (const name of [
+      "addaroom_icon_mark.svg",
+      "addaroom_icon_mark_dark.svg",
+      "addaroom_full_logo.svg",
+      "addaroom_full_logo_dark.svg",
+      "addaroom_app_icon.svg",
+    ]) {
+      const logoPath = path.join(process.cwd(), "public/logos", name);
+      expect(fs.existsSync(logoPath), `Logo file missing: ${name}`).toBe(true);
+      const content = fs.readFileSync(logoPath, "utf-8");
+      expect(content).toContain("<svg");
+      expect(content).toContain("</svg>");
+      expect(content).not.toContain("<script");
+      expect(content).not.toContain("javascript:");
+      expect(content).not.toMatch(/href\s*=/);
+    }
   });
 
   it("keeps labels honest about the artwork they point at", () => {

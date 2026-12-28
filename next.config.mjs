@@ -138,7 +138,7 @@ const nextConfig = {
         ],
       },
       {
-        source: "/icons/(.*)",
+        source: "/logos/(.*)",
         headers: [
           {
             key: "Cache-Control",

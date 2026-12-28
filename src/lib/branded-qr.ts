@@ -1,8 +1,8 @@
 import QRCode from "qrcode";
 
 /**
- * Branded AddaRoom QR: rounded navy modules, violet finder rings and the
- * AddaRoom symbol on a white badge in the center, so it reads as ours at a
+ * Branded AddaRoom QR: rounded teal modules, teal finder rings and the
+ * AddaRoom icon mark on a white badge in the center, so it reads as ours at a
  * glance. Error correction level H (~30% damage tolerance) pays for the
  * center badge; decodability at invite size is covered by tests that
  * rasterize this exact geometry and decode it with jsQR.
@@ -12,18 +12,15 @@ export const BRANDED_QR_LOGO_FRACTION = 0.23; // badge side / total side
 export const BRANDED_QR_MODULE_INSET = 0.06;
 export const BRANDED_QR_MODULE_RADIUS = 0.3;
 
-const MODULE_COLOR = "#0f172a";
-const FINDER_COLOR = "#5b21b6";
+const MODULE_COLOR = "#143D44";
+const FINDER_COLOR = "#143D44";
 
-// AddaRoom symbol (public/brand/addaroom-symbol.svg), inlined so the QR is
-// a single self-contained image. viewBox 0 0 128 128.
+// AddaRoom icon mark (public/logos/addaroom_icon_mark.svg), inlined so the
+// QR is a single self-contained image. viewBox 0 0 240 240.
 const SYMBOL = `
-<defs><linearGradient id="bg" x1="18" y1="18" x2="110" y2="112" gradientUnits="userSpaceOnUse"><stop stop-color="#27DFFF"/><stop offset="1" stop-color="#A855F7"/></linearGradient></defs>
-<path d="M34 24h38c13.255 0 24 10.745 24 24v13c0 13.255-10.745 24-24 24H58l-16 14 3-14H34C20.745 85 10 74.255 10 61V48c0-13.255 10.745-24 24-24Z" fill="#0D1220" stroke="#0891b2" stroke-width="5"/>
-<path d="M57 45h37c13.255 0 24 10.745 24 24v13c0 13.255-10.745 24-24 24H81l-15 13 3-13H57c-13.255 0-24-10.745-24-24V69c0-13.255 10.745-24 24-24Z" fill="#111827" stroke="url(#bg)" stroke-width="5" opacity=".98"/>
-<path d="M52 58h10M52 70h24M52 82h15" stroke="#F1F5F9" stroke-width="5" stroke-linecap="round"/>
-<circle cx="96" cy="20" r="7" fill="#A855F7"/>
-<path d="M96 10v20M86 20h20" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>`;
+<path d="M 38 206 L 38 112 A 82 82 0 0 1 202 112 L 202 206 L 166 206 L 166 112 A 46 46 0 0 0 74 112 L 74 206 Z" fill="#E05A47"/>
+<path d="M 88 206 L 88 112 A 32 32 0 0 1 152 112 L 152 184 L 88 206 Z" fill="#143D44"/>
+<path d="M 103 116 C 103 108 109 102 117 102 L 125 102 C 133 102 139 108 139 116 L 139 124 C 139 132 133 138 125 138 L 116 138 L 106 147 L 108 136 C 105 133 103 129 103 124 Z" fill="#F6F4EF"/>`;
 
 export interface BrandedQrGeometry {
   /** Modules per side, excluding quiet zone. */
@@ -90,8 +87,8 @@ export function brandedQrSvg(text: string): string {
   const symbolSide = logoSide * 0.82;
   const symbolX = (total - symbolSide) / 2;
   parts.push(
-    `<rect x="${badgeX}" y="${badgeX}" width="${logoSide}" height="${logoSide}" rx="${logoSide * 0.22}" fill="#ffffff" stroke="#a855f7" stroke-width="0.22"/>`,
-    `<g transform="translate(${symbolX} ${symbolX}) scale(${symbolSide / 128})">${SYMBOL}</g>`,
+    `<rect x="${badgeX}" y="${badgeX}" width="${logoSide}" height="${logoSide}" rx="${logoSide * 0.22}" fill="#ffffff" stroke="#E05A47" stroke-width="0.22"/>`,
+    `<g transform="translate(${symbolX} ${symbolX}) scale(${symbolSide / 240})">${SYMBOL}</g>`,
     "</svg>",
   );
   return parts.join("");

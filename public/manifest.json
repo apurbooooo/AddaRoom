@@ -4,34 +4,22 @@
   "description": "Your Circle. Your Room. Your Adda.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#070A12",
-  "theme_color": "#070A12",
+  "background_color": "#143D44",
+  "theme_color": "#143D44",
   "orientation": "any",
   "scope": "/",
   "icons": [
     {
-      "src": "/icons/icon-192.svg",
-      "sizes": "192x192",
+      "src": "/logos/addaroom_app_icon.svg",
+      "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.svg",
-      "sizes": "512x512",
+      "src": "/logos/addaroom_app_icon.svg",
+      "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "maskable"
     }
   ],
   "categories": [
@@ -46,14 +34,9 @@
       "url": "/?create=1",
       "icons": [
         {
-          "src": "/icons/icon-192.svg",
-          "sizes": "192x192",
+          "src": "/logos/addaroom_app_icon.svg",
+          "sizes": "any",
           "type": "image/svg+xml"
-        },
-        {
-          "src": "/icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
         }
       ]
     }

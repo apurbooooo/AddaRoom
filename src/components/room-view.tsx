@@ -18,7 +18,7 @@ import { ChatPanel } from "@/components/chat/chat-panel";
 import { InviteModal } from "@/components/invite-modal";
 import { HostControlsDialog } from "@/components/host/host-controls-dialog";
 import { FloatingReactions } from "@/components/social/floating-reactions";
-import { BrandLogo } from "@/components/brand-logo";
+import { BrandLogo, BrandMark } from "@/components/brand-logo";
 import { RoomSidebarLeft } from "@/components/room/room-sidebar-left";
 import { MediaQueuePanel } from "@/components/room/media-queue-panel";
 import { MediaStage } from "@/components/room/media-stage";
@@ -2299,8 +2299,9 @@ export function RoomView({
       <div className="relative min-h-[100dvh] overflow-hidden bg-black flex flex-col items-center justify-center safe-area-page text-white">
         <div className="pointer-events-none absolute -top-32 h-80 w-80 rounded-full bg-brand/10 blur-3xl" />
         <div className="relative flex w-full max-w-sm flex-col items-center gap-5 rounded-3xl border border-brand/20 bg-[#0c0c0c]/90 p-8 shadow-2xl shadow-brand/5">
-          <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand/15 text-brand ring-1 ring-brand/30 animate-pulse">
-            <Loader2 className="w-6 h-6 animate-spin" />
+          <div className="relative grid h-14 w-14 place-items-center">
+            <BrandMark size={52} pulse />
+            <Loader2 className="absolute -bottom-1 -right-1 h-4 w-4 animate-spin text-brand" aria-hidden="true" />
           </div>
           <div className="text-center"><p className="text-lg font-bold text-white">{stageLabel}</p><p className="mt-1 text-xs text-gray-500">{roomTitle ?? "Loading room…"}</p></div>
           <div className="w-full space-y-2 text-xs">

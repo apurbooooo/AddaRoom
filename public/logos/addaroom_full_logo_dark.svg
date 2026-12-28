@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 220" width="840" height="220">
+  <rect width="840" height="220" rx="24" fill="#143D44"/>
+  <g transform="translate(10, -10)">
+    <path d="M 38 206 L 38 112 A 82 82 0 0 1 202 112 L 202 206 L 166 206 L 166 112 A 46 46 0 0 0 74 112 L 74 206 Z" fill="#E05A47"/>
+    <path d="M 88 206 L 88 112 A 32 32 0 0 1 152 112 L 152 184 L 88 206 Z" fill="#F6F4EF"/>
+    <path d="M 103 116 C 103 108 109 102 117 102 L 125 102 C 133 102 139 108 139 116 L 139 124 C 139 132 133 138 125 138 L 116 138 L 106 147 L 108 136 C 105 133 103 129 103 124 Z" fill="#143D44"/>
+  </g>
+  <text x="242" y="152" font-family="'Inter', 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif" font-size="112" font-weight="800" letter-spacing="-3">
+    <tspan fill="#F6F4EF">Adda</tspan><tspan fill="#E05A47">Room</tspan>
+  </text>
+</svg>

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, use } from "react";
 import { useRouter } from "next/navigation";
-import { BrandLogo } from "@/components/brand-logo";
+import { BrandLogo, BrandMark } from "@/components/brand-logo";
 import { JoinRoomCard } from "@/components/join-room-card";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { ClientSession, PublicRoomInfo } from "@/types";
@@ -139,7 +139,8 @@ export default function JoinRoomPage({
       <main className="flex-1 flex items-center justify-center p-4">
         {loading ? (
           <div className="flex flex-col items-center gap-3" role="status">
-            <Loader2 className="w-7 h-7 text-brand animate-spin" />
+            <BrandMark size={48} pulse />
+            <Loader2 className="w-5 h-5 text-brand animate-spin" />
             <p className="text-sm text-gray-400">Loading room info...</p>
           </div>
         ) : error ? (

@@ -12,10 +12,16 @@ interface BrandLogoProps {
   onClick?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
+// AddaRoom is dark-only (html.dark, near-black surfaces), so the dark
+// variants from public/logos/ are used throughout:
+// - full logo: addaroom_full_logo_dark.svg (840x220)
+// - icon mark: addaroom_icon_mark_dark.svg (240x240)
+// Heights: sm 28px (footer / room header), md 36px (site header),
+// lg 44px. Widths follow each asset's aspect ratio — no distortion.
 const sizes = {
-  sm: { width: 132, height: 31, symbol: 28 },
-  md: { width: 158, height: 37, symbol: 34 },
-  lg: { width: 208, height: 49, symbol: 46 },
+  sm: { height: 28, fullWidth: 107 },
+  md: { height: 36, fullWidth: 137 },
+  lg: { height: 44, fullWidth: 168 },
 };
 
 export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false, className = "", ariaLabel = "AddaRoom Home", onClick }: BrandLogoProps) {
@@ -28,18 +34,45 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
       className={`inline-flex min-h-11 items-center gap-2.5 group select-none transition-transform active:scale-95 ${className}`}
       aria-label={ariaLabel}
     >
-      <Image
-        src={symbolOnly ? "/brand/addaroom-symbol.svg" : "/brand/addaroom-wordmark.svg"}
-        alt="AddaRoom"
-        width={symbolOnly ? current.symbol : current.width}
-        height={symbolOnly ? current.symbol : current.height}
-        className="object-contain transition-transform duration-300 group-hover:scale-[1.03]"
-        style={{ width: symbolOnly ? current.symbol : current.width, height: symbolOnly ? current.symbol : current.height }}
-        priority
-        unoptimized
-      />
+      {symbolOnly ? (
+        <Image
+          src="/logos/addaroom_icon_mark_dark.svg"
+          alt="AddaRoom"
+          width={current.height}
+          height={current.height}
+          className="object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+          style={{ width: current.height, height: current.height }}
+          priority
+          unoptimized
+        />
+      ) : (
+        <>
+          {/* Compact / mobile: icon mark only, so the header stays uncrowded. */}
+          <Image
+            src="/logos/addaroom_icon_mark_dark.svg"
+            alt="AddaRoom"
+            width={current.height}
+            height={current.height}
+            className="object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:hidden"
+            style={{ width: current.height, height: current.height }}
+            priority
+            unoptimized
+          />
+          {/* Desktop: full horizontal logo. */}
+          <Image
+            src="/logos/addaroom_full_logo_dark.svg"
+            alt="AddaRoom"
+            width={current.fullWidth}
+            height={current.height}
+            className="hidden object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:block"
+            style={{ width: current.fullWidth, height: current.height }}
+            priority
+            unoptimized
+          />
+        </>
+      )}
       {!symbolOnly && (
-        <div className="flex flex-col min-w-0 -ml-1">
+        <div className="flex flex-col min-w-0">
           <span className="hidden sm:inline-flex w-fit px-1.5 py-0.5 rounded-full border border-brand/20 bg-brand/10 text-[9px] font-bold uppercase tracking-[.16em] text-brand">
             FOSS
           </span>
@@ -47,5 +80,20 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
         </div>
       )}
     </Link>
+  );
+}
+
+/** Standalone icon mark (loading / splash / empty states), subtle pulse. */
+export function BrandMark({ size = 48, pulse = false, className = "" }: { size?: number; pulse?: boolean; className?: string }) {
+  return (
+    <Image
+      src="/logos/addaroom_icon_mark_dark.svg"
+      alt="AddaRoom"
+      width={size}
+      height={size}
+      className={`object-contain ${pulse ? "animate-pulse" : ""} ${className}`}
+      style={{ width: size, height: size }}
+      unoptimized
+    />
   );
 }

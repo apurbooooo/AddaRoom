@@ -12,15 +12,11 @@ export const metadata: Metadata = {
     title: "AddaRoom",
   },
   icons: {
-    icon: [
-      { url: "/brand/addaroom-favicon.svg", type: "image/svg+xml" },
-      { url: "/brand/addaroom-symbol.svg", type: "image/svg+xml" },
-      { url: "/icons/icon-192.svg", sizes: "192x192", type: "image/svg+xml" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.svg", sizes: "512x512", type: "image/svg+xml" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: "/icons/icon-192.png",
+    icon: [{ url: "/logos/addaroom_app_icon.svg", type: "image/svg+xml" }],
+    // /apple-icon is the ImageResponse PNG render from
+    // src/app/apple-icon.tsx — iOS ignores SVG apple-touch-icons, and
+    // defining metadata.icons suppresses the file-convention link tag.
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
 };
 
@@ -32,7 +28,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#070A12",
+  themeColor: "#143D44",
 };
 
 export default function RootLayout({
