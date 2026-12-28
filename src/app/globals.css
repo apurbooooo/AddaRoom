@@ -560,3 +560,151 @@ html.light .text-emerald-300, html.light .text-emerald-400, html.light .text-gre
 html.light .text-violet-300, html.light .text-violet-400, html.light .text-purple-400 { color: #6d28d9; }
 html.light .text-cyan-300, html.light .text-cyan-400 { color: #0369a1; }
 html.light .room-shell footer button.text-white { color: #ffffff; }
+
+/* White mode depth pass: mirror dark's cyan/violet glow hierarchy.
+   Same layout; tinted gradients instead of flat white. */
+html.light {
+  --night: #eef4fb;
+  --surface: #f4f9fd;
+  --surface-2: #e3eef8;
+  --surface-3: #d3e4f3;
+  --surface-floating: #f7fbfe;
+  --line: rgba(8, 145, 178, 0.22);
+  --brand-primary: #06b6d4;
+  --brand-primary-rgb: 6 182 212;
+  --brand-secondary: #9333ea;
+  --brand-secondary-rgb: 147 51 234;
+  --cyan-glow: 0 12px 34px rgb(var(--brand-primary-rgb) / 0.28);
+  --violet-glow: 0 12px 34px rgb(var(--brand-secondary-rgb) / 0.22);
+  --panel: rgba(240, 249, 255, 0.92);
+}
+html.light body {
+  background:
+    radial-gradient(ellipse 70% 55% at 12% -5%, rgba(6,182,212,.20), transparent 60%),
+    radial-gradient(ellipse 65% 55% at 92% 105%, rgba(168,85,247,.18), transparent 62%),
+    linear-gradient(160deg, #e8f4fc 0%, #f2f7fc 45%, #f3eefc 100%);
+  background-attachment: fixed;
+}
+html.light .cinematic-bg { background: transparent; }
+html.light .cinematic-bg__layers {
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(6,182,212,.22), transparent 42%),
+    radial-gradient(ellipse at 88% 78%, rgba(168,85,247,.20), transparent 44%),
+    radial-gradient(ellipse at 55% 45%, rgba(45,212,191,.10), transparent 55%);
+}
+html.light .cinematic-bg__layers--subtle { opacity: .8; }
+html.light .cinematic-orb--cyan { background: radial-gradient(circle, rgba(6,182,212,.34), rgba(6,182,212,.12) 42%, transparent 72%); }
+html.light .cinematic-orb--violet { background: radial-gradient(circle, rgba(168,85,247,.32), rgba(168,85,247,.11) 44%, transparent 72%); }
+html.light .cinematic-mesh { opacity: .5; background-image: linear-gradient(rgba(8,145,178,.09) 1px,transparent 1px),linear-gradient(90deg,rgba(8,145,178,.09) 1px,transparent 1px); }
+html.light .cinematic-vignette { background: linear-gradient(180deg, transparent 0%, rgba(186,230,253,.10) 60%, rgba(221,214,254,.28) 100%); }
+html.light .site-nav {
+  background: linear-gradient(90deg, rgba(224,242,254,.88), rgba(255,255,255,.82) 50%, rgba(237,233,254,.88));
+  border-bottom-color: rgba(8,145,178,.28);
+  box-shadow: 0 10px 34px rgba(8,145,178,.12);
+}
+html.light .button--primary {
+  background: linear-gradient(110deg, #06b6d4 0%, #38bdf8 45%, #a855f7 100%);
+  color: #082f3a;
+  box-shadow: 0 14px 36px rgba(6,182,212,.38), 0 10px 30px rgba(168,85,247,.30);
+}
+html.light .button--ghost {
+  background: linear-gradient(145deg, rgba(224,242,254,.85), rgba(237,233,254,.75));
+  border-color: rgba(8,145,178,.35);
+  box-shadow: 0 8px 24px rgba(8,145,178,.12);
+}
+html.light .button--ghost:hover { background: linear-gradient(145deg, rgba(186,230,253,.95), rgba(221,214,254,.9)); border-color: rgba(8,145,178,.55); }
+html.light .eyebrow, html.light .hero-copy h1 span, html.light .section-intro h2 span { color: #0284c7; }
+html.light .demo-window {
+  background: linear-gradient(150deg, rgba(240,249,255,.97), rgba(245,243,255,.96));
+  border-color: rgba(8,145,178,.35);
+  box-shadow: 0 32px 90px rgba(2,132,199,.22), 0 0 70px rgba(6,182,212,.20), 0 0 46px rgba(168,85,247,.16);
+}
+html.light .demo-window__topbar, html.light .demo-window__footer { background: linear-gradient(90deg, rgba(224,242,254,.75), rgba(237,233,254,.7)); border-color: rgba(8,145,178,.22); }
+html.light .demo-stage {
+  background: radial-gradient(circle at 78% 18%, rgba(6,182,212,.28), transparent 42%), radial-gradient(circle at 12% 92%, rgba(168,85,247,.24), transparent 46%), linear-gradient(145deg, #dbeafe, #e0f2fe 55%, #ede9fe);
+  border-color: rgba(8,145,178,.32);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 -24px 44px rgba(168,85,247,.10);
+}
+html.light .demo-screen {
+  background: radial-gradient(circle at 72% 30%, rgba(6,182,212,.42), transparent 30%), radial-gradient(circle at 42% 84%, rgba(168,85,247,.38), transparent 38%), linear-gradient(135deg, #bae6fd, #e0f2fe 58%, #ddd6fe);
+  box-shadow: inset 0 0 0 1px rgba(8,145,178,.25), 0 16px 38px rgba(2,132,199,.18);
+}
+html.light .demo-rail { background: linear-gradient(170deg, rgba(224,242,254,.8), rgba(237,233,254,.75)); border-color: rgba(8,145,178,.28); }
+html.light .demo-person { border-bottom-color: rgba(8,145,178,.16); }
+html.light .demo-rail__invite { background: rgba(224,242,254,.85); border-color: rgba(2,132,199,.5); color: #0369a1; }
+html.light .demo-control { background: rgba(255,255,255,.85); border-color: rgba(8,145,178,.32); box-shadow: 0 5px 14px rgba(8,145,178,.14); }
+html.light .demo-control--active, html.light .demo-control--share { background: linear-gradient(135deg, #06b6d4, #22d3ee); color: #083344; border-color: #0891b2; box-shadow: 0 8px 20px rgba(6,182,212,.4); }
+html.light .demo-chat-pop { background: rgba(255,255,255,.97); border-color: rgba(147,51,234,.4); box-shadow: 0 14px 34px rgba(147,51,234,.22); }
+html.light .demo-orbit--one { border-color: rgba(6,182,212,.4); }
+html.light .demo-orbit--two { border-color: rgba(168,85,247,.38); }
+html.light .signal-strip { border-color: rgba(8,145,178,.26); }
+html.light .signal-strip__line { background: linear-gradient(90deg, rgba(6,182,212,.65), rgba(168,85,247,.35), transparent); }
+html.light .feature-list, html.light .feature-item { border-color: rgba(8,145,178,.24); }
+html.light .feature-item:hover { border-color: rgba(6,182,212,.6); }
+html.light .feature-item__icon {
+  color: #0284c7;
+  background: linear-gradient(145deg, rgba(186,230,253,.95), rgba(221,214,254,.9));
+  border-color: rgba(8,145,178,.42);
+  box-shadow: 0 10px 26px rgba(6,182,212,.2);
+}
+html.light .closing-section {
+  background: radial-gradient(ellipse at 50% 42%, rgba(6,182,212,.24), transparent 58%), radial-gradient(ellipse at 82% 90%, rgba(168,85,247,.2), transparent 55%), linear-gradient(180deg, rgba(224,242,254,.35), rgba(237,233,254,.5));
+  border-top-color: rgba(8,145,178,.28);
+}
+html.light .site-footer { border-top-color: rgba(8,145,178,.26); }
+html.light .code-modal, html.light .invite-modal {
+  background: linear-gradient(150deg, #f0f9ff, #ffffff 55%, #f5f3ff) !important;
+  border-color: rgba(8,145,178,.38) !important;
+  box-shadow: 0 34px 95px rgba(2,132,199,.28), 0 0 55px rgba(168,85,247,.18) !important;
+}
+html.light .code-modal input { background: rgba(224,242,254,.65); border-color: rgba(8,145,178,.4); color: #0369a1; }
+html.light .modal-backdrop { background: rgba(8,47,73,.42); }
+/* Room: tinted shell/canvas/rail like dark inverted */
+html.light .room-shell {
+  background:
+    radial-gradient(ellipse at 50% -18%, rgba(6,182,212,.26), transparent 46%),
+    radial-gradient(ellipse at 96% 108%, rgba(168,85,247,.22), transparent 50%),
+    linear-gradient(160deg, #e2f0fa, #eef4fb 52%, #f0eafc);
+}
+html.light .room-shell > div[aria-hidden="true"] { opacity: .9; }
+html.light .room-ambient-glow--cyan { background: radial-gradient(ellipse, rgba(6,182,212,.30), transparent 70%); }
+html.light .room-ambient-glow--violet { background: radial-gradient(ellipse, rgba(168,85,247,.28), transparent 70%); }
+html.light .room-header {
+  background: linear-gradient(90deg, rgba(219,234,254,.94), rgba(240,249,255,.92) 55%, rgba(237,233,254,.94)) !important;
+  border-color: rgba(8,145,178,.32) !important;
+  box-shadow: 0 12px 34px rgba(8,145,178,.16);
+}
+html.light .room-rail {
+  background: linear-gradient(180deg, rgba(219,234,254,.92), rgba(240,249,255,.9) 55%, rgba(237,233,254,.92)) !important;
+  border-color: rgba(8,145,178,.3) !important;
+  box-shadow: inset -18px 0 36px rgba(6,182,212,.08);
+}
+html.light .room-canvas {
+  background: radial-gradient(ellipse at 50% 0%, rgba(6,182,212,.20), transparent 48%), radial-gradient(ellipse at 88% 100%, rgba(168,85,247,.16), transparent 52%), linear-gradient(165deg, #e6f2fb, #eef4fb 58%, #f1ebfc) !important;
+}
+html.light .participant-grid-canvas {
+  background: radial-gradient(circle at 50% 18%, rgba(6,182,212,.26), transparent 44%), radial-gradient(circle at 84% 92%, rgba(168,85,247,.24), transparent 46%), linear-gradient(160deg, #dbeafe, #e8f3fb 55%, #ede9fe);
+}
+html.light .participant-camera-placeholder {
+  background: radial-gradient(circle at 50% 42%, rgba(6,182,212,.34), transparent 56%), radial-gradient(circle at 88% 96%, rgba(168,85,247,.30), transparent 48%), linear-gradient(160deg, #cfe8f8, #e3f0fa 55%, #e2d9fb);
+}
+html.light .room-shell .room-canvas .grid > div {
+  background: linear-gradient(155deg, rgba(240,249,255,.92), rgba(237,233,254,.88));
+  border-color: rgba(8,145,178,.34) !important;
+  box-shadow: 0 22px 55px rgba(2,132,199,.18), 0 0 42px rgba(6,182,212,.13);
+}
+html.light .room-shell footer {
+  background: linear-gradient(90deg, rgba(219,234,254,.95), rgba(240,249,255,.94) 55%, rgba(237,233,254,.95)) !important;
+  border-color: rgba(8,145,178,.32) !important;
+  box-shadow: 0 -14px 40px rgba(8,145,178,.18);
+}
+html.light .chat-panel { background: linear-gradient(170deg, #f0f9ff, #f5f3ff) !important; border-color: rgba(8,145,178,.34) !important; box-shadow: -22px 0 55px rgba(2,132,199,.18); }
+html.light .chat-panel header { background: linear-gradient(90deg, rgba(219,234,254,.95), rgba(237,233,254,.92)) !important; border-color: rgba(8,145,178,.28) !important; }
+html.light .room-shell [role="dialog"] { border-color: rgba(8,145,178,.36); box-shadow: 0 28px 80px rgba(2,132,199,.26), 0 0 48px rgba(168,85,247,.16); }
+html.light .room-notification { background: linear-gradient(145deg, #f0f9ff, #f5f3ff) !important; border-color: rgba(6,182,212,.5) !important; box-shadow: 0 18px 44px rgba(2,132,199,.22); }
+/* Vivid pills/badges like dark */
+html.light .text-brand { color: #0284c7; }
+html.light [class*="border-brand"] { border-color: rgba(2,132,199,.5) !important; }
+html.light [class*="bg-brand/"] { background-color: rgba(6,182,212,.18) !important; }
+html.light .room-shell button[class~="bg-brand"] { background-image: linear-gradient(110deg, #06b6d4, #38bdf8 45%, #a855f7); color: #082f3a !important; box-shadow: 0 12px 30px rgba(6,182,212,.36), 0 8px 24px rgba(168,85,247,.28); }
+html.light ::-webkit-scrollbar-thumb { background: rgba(8,145,178,.38); }
