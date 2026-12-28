@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   ChatMessagePacket,
   ReactionPacket,
+  MessageReactionPacket,
   TypingPacket,
   HandRaisePacket,
   HostCommandPacket,
@@ -63,6 +64,17 @@ const reactionPacketSchema = z.object({
   timestamp: timestampSchema,
 });
 
+export const MESSAGE_REACTION_EMOJIS = ["❤️", "😂", "🔥", "👍", "😮", "😢"] as const;
+const messageReactionPacketSchema = z.object({
+  type: z.literal("message_reaction"),
+  id: idSchema,
+  senderId: idSchema,
+  senderName: nameSchema,
+  messageId: idSchema,
+  emoji: z.enum(MESSAGE_REACTION_EMOJIS).nullable(),
+  timestamp: timestampSchema,
+});
+
 const typingPacketSchema = z.object({
   type: z.literal("typing"),
   senderId: idSchema,
@@ -112,6 +124,7 @@ const zoomPresencePacketSchema = z.object({
 const dataPacketSchema = z.discriminatedUnion("type", [
   chatPacketSchema,
   reactionPacketSchema,
+  messageReactionPacketSchema,
   typingPacketSchema,
   handRaisePacketSchema,
   hostCommandPacketSchema,
@@ -194,6 +207,8 @@ export function useRoomDataChannel(
   const [typingUsers, setTypingUsers] = useState<Map<string, string>>(new Map());
   const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
   const [activeReactions, setActiveReactions] = useState<ActiveReactionItem[]>([]);
+  // messageId -> senderId -> emoji (one reaction per person per message)
+  const [messageReactions, setMessageReactions] = useState<Map<string, Map<string, string>>>(new Map());
   const [kicked, setKicked] = useState(false);
   const [ended, setEnded] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -203,6 +218,9 @@ export function useRoomDataChannel(
   const reactionTimeouts = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const seenMessageIds = useRef<Set<string>>(new Set());
   const seenReactionIds = useRef<Set<string>>(new Set());
+  const knownMessageIds = useRef<Set<string>>(new Set());
+  const lastMessageReactionAt = useRef<Map<string, number>>(new Map());
+  const lastOwnMessageReactionAt = useRef(0);
   const lastNotifyAt = useRef(0);
   const lastTypingSentAt = useRef(0);
   const typingActiveRef = useRef(false);
@@ -325,7 +343,9 @@ export function useRoomDataChannel(
         case "chat": {
           if (seenMessageIds.current.has(data.id)) break;
           seenMessageIds.current.add(data.id);
+          knownMessageIds.current.add(data.id);
           trimSeenIds(seenMessageIds.current);
+          trimSeenIds(knownMessageIds.current);
           const message: ChatMessagePacket = {
             ...data,
             senderName: verifiedName,
@@ -343,6 +363,23 @@ export function useRoomDataChannel(
           setActiveReactions((prev) => [...prev.slice(-(MAX_ACTIVE_REACTIONS - 1)), reaction]);
           scheduleReactionRemoval(data.id);
           if (data.senderId !== currentParticipantId) notifyIncoming("reaction");
+          break;
+        }
+        case "message_reaction": {
+          // Only for messages we actually have; per-sender rate limit.
+          if (!knownMessageIds.current.has(data.messageId)) break;
+          const now = Date.now();
+          if (now - (lastMessageReactionAt.current.get(data.senderId) ?? 0) < 250) break;
+          lastMessageReactionAt.current.set(data.senderId, now);
+          setMessageReactions((prev) => {
+            const next = new Map(prev);
+            const forMessage = new Map(next.get(data.messageId) ?? []);
+            if (data.emoji) forMessage.set(data.senderId, data.emoji);
+            else forMessage.delete(data.senderId);
+            if (forMessage.size) next.set(data.messageId, forMessage);
+            else next.delete(data.messageId);
+            return next;
+          });
           break;
         }
         case "typing": {
@@ -473,7 +510,9 @@ export function useRoomDataChannel(
       };
 
       seenMessageIds.current.add(packet.id);
+      knownMessageIds.current.add(packet.id);
       trimSeenIds(seenMessageIds.current);
+      trimSeenIds(knownMessageIds.current);
       setMessages((prev) => [...prev, packet].slice(-MAX_CHAT_MESSAGES));
 
       const delivered = await publishPacket(packet, true);
@@ -515,6 +554,37 @@ export function useRoomDataChannel(
       return publishPacket(packet, false);
     },
     [currentParticipantId, currentParticipantName, publishPacket, scheduleReactionRemoval, notifyIncoming],
+  );
+
+  const sendMessageReaction = useCallback(
+    async (messageId: string, emoji: string): Promise<boolean> => {
+      if (!(MESSAGE_REACTION_EMOJIS as readonly string[]).includes(emoji)) return false;
+      const now = Date.now();
+      if (now - lastOwnMessageReactionAt.current < 250) return false;
+      lastOwnMessageReactionAt.current = now;
+      const mine = messageReactions.get(messageId)?.get(currentParticipantId);
+      const nextEmoji = mine === emoji ? null : emoji;
+      setMessageReactions((prev) => {
+        const next = new Map(prev);
+        const forMessage = new Map(next.get(messageId) ?? []);
+        if (nextEmoji) forMessage.set(currentParticipantId, nextEmoji);
+        else forMessage.delete(currentParticipantId);
+        if (forMessage.size) next.set(messageId, forMessage);
+        else next.delete(messageId);
+        return next;
+      });
+      const packet: MessageReactionPacket = {
+        type: "message_reaction",
+        id: `mr_${now}_${Math.random().toString(36).slice(2, 9)}`,
+        senderId: currentParticipantId,
+        senderName: currentParticipantName,
+        messageId,
+        emoji: nextEmoji as MessageReactionPacket["emoji"],
+        timestamp: now,
+      };
+      return publishPacket(packet, true);
+    },
+    [currentParticipantId, currentParticipantName, messageReactions, publishPacket],
   );
 
   // Sender-side typing debounce: at most one "typing" packet per
@@ -617,6 +687,8 @@ export function useRoomDataChannel(
     clearSendError,
     sendMessage,
     sendReaction,
+    messageReactions,
+    sendMessageReaction,
     sendTyping,
     toggleHandRaise,
     sendHostBroadcast,

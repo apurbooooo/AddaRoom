@@ -628,9 +628,6 @@ export function RoomControlBar({
             >
               <Settings2 className="w-5 h-5 text-brand" />
               <span className="hidden lg:inline text-xs font-semibold">Audio</span>
-              {krispOn && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-black" />
-              )}
             </button>
           </div>
 
@@ -879,9 +876,6 @@ noiseCancellationOn
           aria-label="More room options"
         >
           <MoreHorizontal className="w-5 h-5" />
-          {(krispOn || isHost) && (
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand ring-1 ring-black" />
-          )}
         </button>
 
         {/* 6. Leave Room */}

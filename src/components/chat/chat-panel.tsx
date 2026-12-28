@@ -1,7 +1,7 @@
 "use client";
 
 import { ChatMessagePacket } from "@/types";
-import { Check, Copy, CornerDownRight, MessageSquare, Send, Smile, X } from "lucide-react";
+import { Check, Copy, CornerDownRight, MessageSquare, Reply, Send, Share2, Smile, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 import { loadChatDraft, saveChatDraft } from "@/lib/chat-draft";
@@ -34,6 +34,8 @@ interface ChatPanelProps {
     messages: ChatMessagePacket[];
     currentParticipantId: string;
     onSendMessage: (text: string, replyTo?: ChatMessagePacket["replyTo"]) => void;
+    messageReactions?: Map<string, Map<string, string>>;
+    onReactToMessage?: (messageId: string, emoji: string) => void;
     onSendTyping: (isTyping: boolean) => void;
     typingUsers: string[];
     isEmbedded?: boolean;
@@ -46,6 +48,8 @@ export function ChatPanel({
     messages,
     currentParticipantId,
     onSendMessage,
+    messageReactions,
+    onReactToMessage,
     onSendTyping,
     typingUsers,
     isEmbedded = false,
@@ -95,7 +99,9 @@ export function ChatPanel({
     // Desktop-only copy affordances (hover button + custom context menu).
     const [isFinePointer, setIsFinePointer] = useState(false);
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-    const [copyMenu, setCopyMenu] = useState<{ x: number; y: number; message: ChatMessagePacket } | null>(null);
+    const [actionMenu, setActionMenu] = useState<{ x: number; y: number; message: ChatMessagePacket; full: boolean } | null>(null);
+    const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const longPressFired = useRef(false);
     // Roving tabindex for Reply buttons: one tab stop for the whole
     // message list (was ~2 invisible stops per message), ArrowUp/Down
     // moves between messages' Reply buttons.
@@ -123,8 +129,8 @@ export function ChatPanel({
         return () => query.removeEventListener?.("change", update);
     }, []);
     useEffect(() => {
-        if (!copyMenu) return;
-        const close = () => setCopyMenu(null);
+        if (!actionMenu) return;
+        const close = () => setActionMenu(null);
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
         document.addEventListener("pointerdown", close);
         document.addEventListener("keydown", onKey);
@@ -132,9 +138,9 @@ export function ChatPanel({
             document.removeEventListener("pointerdown", close);
             document.removeEventListener("keydown", onKey);
         };
-    }, [copyMenu]);
+    }, [actionMenu]);
     const copyMessage = async (message: ChatMessagePacket) => {
-        setCopyMenu(null);
+        setActionMenu(null);
         try {
             await navigator.clipboard.writeText(message.text);
         } catch {
@@ -150,6 +156,15 @@ export function ChatPanel({
         setCopiedMessageId(message.id);
         setTimeout(() => setCopiedMessageId((id) => (id === message.id ? null : id)), 1500);
     };
+    const shareMessage = async (message: ChatMessagePacket) => {
+        setActionMenu(null);
+        const text = `${message.senderName}: ${message.text}`;
+        if (typeof navigator !== "undefined" && "share" in navigator) {
+            try { await navigator.share({ text }); return; } catch { /* fall through to copy */ }
+        }
+        await copyMessage(message);
+    };
+    const REACTION_EMOJIS = ["❤️", "😂", "🔥", "👍", "😮", "😢"];
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -323,40 +338,60 @@ export function ChatPanel({
                                             {msg.deliveryStatus === "failed" && (<span className="text-[10px] font-semibold text-red-400" role="alert">Not delivered</span>)}
                                         </div>
 
+                                        <div className="group relative">
                                         <div
-                                            onContextMenu={isFinePointer ? (event) => { event.preventDefault(); setCopyMenu({ x: event.clientX, y: event.clientY, message: msg }); } : undefined}
-                                            className={`group relative px-3 py-2 rounded-2xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm ${
+                                            role="button"
+                                            tabIndex={-1}
+                                            aria-label="Message actions"
+                                            onClick={(event) => {
+                                                if (longPressFired.current) { longPressFired.current = false; return; }
+                                                if ((event.target as HTMLElement).closest("a,button")) return;
+                                                setActionMenu({ x: event.clientX, y: event.clientY, message: msg, full: false });
+                                            }}
+                                            onContextMenu={(event) => { event.preventDefault(); setActionMenu({ x: event.clientX, y: event.clientY, message: msg, full: true }); }}
+                                            onPointerDown={(event) => {
+                                                if (isFinePointer) return;
+                                                longPressFired.current = false;
+                                                const { clientX, clientY } = event;
+                                                longPressTimer.current = setTimeout(() => {
+                                                    longPressFired.current = true;
+                                                    setActionMenu({ x: clientX, y: clientY, message: msg, full: true });
+                                                }, 450);
+                                            }}
+                                            onPointerUp={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
+                                            onPointerLeave={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
+                                            onPointerCancel={() => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }}
+                                            className={`relative px-3 py-2 rounded-2xl text-xs break-words [overflow-wrap:anywhere] min-w-0 shadow-sm select-none [-webkit-touch-callout:none] ${
                                                 isMe
                                                     ? "bg-brand text-black rounded-tr-none"
                                                     : "bg-[#1a1a1a] border border-[#303030] text-gray-100 rounded-tl-none"
                                             }`}
                                         >
                                             <span>{renderMessageText(msg.text)}</span>
-
-                                            {isFinePointer && (
-                                                <button
-                                                    onClick={() => copyMessage(msg)}
-                                                    tabIndex={-1}
-                                                    aria-label="Copy message"
-                                                    title="Copy message"
-                                                    className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 absolute -bottom-5 left-1 min-h-8 px-2 py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition-opacity flex items-center gap-1"
-                                                >
-                                                    {copiedMessageId === msg.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                                                    {copiedMessageId === msg.id ? "Copied" : "Copy"}
-                                                </button>
-                                            )}
-                                            {/* Reply button on hover */}
-                                            <button
-                                                onClick={() => { setReplyingTo(msg); textareaRef.current?.focus(); }}
-                                                data-reply-button
-                                                tabIndex={msg.id === replyTabStopId ? 0 : -1}
-                                                onFocus={() => setReplyFocusId(msg.id)}
-                                                onKeyDown={onReplyKeyDown}
-                                                aria-label={`Reply to ${msg.senderName}`}
-                                                className={`absolute -bottom-5 right-1 min-h-8 px-2 py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300 hover:text-white transition-opacity ${isFinePointer ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100" : "opacity-100"}`}
-                                            >
-                                                Reply
-                                            </button>
+                                        </div>
+                                        {isFinePointer && (
+                                            <div className={`absolute -top-4 ${isMe ? "right-1" : "left-1"} z-10 flex items-center gap-0.5 rounded-full border border-white/15 bg-[#161616] px-1 py-0.5 shadow-xl opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity`}>
+                                                <button type="button" aria-label="React to message" title="React" onClick={(e) => setActionMenu({ x: e.clientX, y: e.clientY, message: msg, full: false })} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Smile className="w-3.5 h-3.5" /></button>
+                                                <button type="button" data-reply-button tabIndex={msg.id === replyTabStopId ? 0 : -1} onFocus={() => setReplyFocusId(msg.id)} onKeyDown={onReplyKeyDown} aria-label={`Reply to ${msg.senderName}`} title="Reply" onClick={() => { setReplyingTo(msg); textareaRef.current?.focus(); }} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Reply className="w-3.5 h-3.5" /></button>
+                                                <button type="button" aria-label="Copy message" title="Copy" onClick={() => copyMessage(msg)} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white">{copiedMessageId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}</button>
+                                                <button type="button" aria-label="Share message" title="Share" onClick={() => shareMessage(msg)} className="grid h-7 w-7 place-items-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white"><Share2 className="w-3.5 h-3.5" /></button>
+                                            </div>
+                                        )}
+                                        {(() => {
+                                            const reactions = messageReactions?.get(msg.id);
+                                            if (!reactions?.size) return null;
+                                            const counts = new Map<string, number>();
+                                            reactions.forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1));
+                                            return (
+                                                <div className={`mt-1 flex flex-wrap gap-1 ${isMe ? "justify-end" : "justify-start"}`} aria-label="Message reactions">
+                                                    {[...counts.entries()].map(([emoji, count]) => (
+                                                        <button key={emoji} type="button" onClick={() => onReactToMessage?.(msg.id, emoji)} aria-label={`${emoji} reaction, ${count}`} className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] ${reactions.get(currentParticipantId) === emoji ? "border-brand/60 bg-brand/15 text-white" : "border-white/10 bg-white/[0.05] text-slate-300"}`}>
+                                                            <span>{emoji}</span>{count > 1 && <span>{count}</span>}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            );
+                                        })()}
                                         </div>
                                     </div>
                                 </div>
@@ -408,21 +443,43 @@ export function ChatPanel({
                 </div>
             )}
 
-            {copyMenu && isFinePointer && (
+            {actionMenu && (
                 <div
                     role="menu"
                     aria-label="Message actions"
-                    className="fixed z-[90] min-w-40 rounded-xl border border-white/15 bg-[#141414] p-1 shadow-2xl"
-                    style={{ left: Math.min(copyMenu.x, window.innerWidth - 176), top: Math.min(copyMenu.y, window.innerHeight - 64) }}
+                    className="fixed z-[90] w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-white/15 bg-[#161616]/95 p-2 shadow-2xl backdrop-blur"
+                    style={{
+                        left: Math.max(12, Math.min(actionMenu.x - 120, window.innerWidth - 252)),
+                        top: Math.max(12, Math.min(actionMenu.y - (actionMenu.full ? 190 : 64), window.innerHeight - (actionMenu.full ? 210 : 76) - 12)),
+                    }}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <button
-                        role="menuitem"
-                        onClick={() => copyMessage(copyMenu.message)}
-                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:bg-white/10"
-                    >
-                        <Copy className="w-3.5 h-3.5" /> Copy message
-                    </button>
+                    <div className="flex items-center justify-between px-1" role="group" aria-label="React to message">
+                        {REACTION_EMOJIS.map((emoji) => (
+                            <button
+                                key={emoji}
+                                type="button"
+                                aria-label={`React ${emoji}`}
+                                onClick={() => { onReactToMessage?.(actionMenu.message.id, emoji); setActionMenu(null); }}
+                                className={`grid h-10 w-10 place-items-center rounded-full text-lg transition-transform hover:scale-125 hover:bg-white/10 ${messageReactions?.get(actionMenu.message.id)?.get(currentParticipantId) === emoji ? "bg-brand/20 ring-1 ring-brand/60" : ""}`}
+                            >
+                                {emoji}
+                            </button>
+                        ))}
+                    </div>
+                    {actionMenu.full && (
+                        <div className="mt-1 border-t border-white/10 pt-1">
+                            <button role="menuitem" onClick={() => { setReplyingTo(actionMenu.message); setActionMenu(null); textareaRef.current?.focus(); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-slate-100 hover:bg-white/10">
+                                <Reply className="w-4 h-4 text-slate-400" /> Reply
+                            </button>
+                            <button role="menuitem" onClick={() => copyMessage(actionMenu.message)} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-slate-100 hover:bg-white/10">
+                                <Copy className="w-4 h-4 text-slate-400" /> Copy
+                            </button>
+                            <button role="menuitem" onClick={() => shareMessage(actionMenu.message)} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-slate-100 hover:bg-white/10">
+                                <Share2 className="w-4 h-4 text-slate-400" /> Share
+                            </button>
+                        </div>
+                    )}
                 </div>
             )}
 

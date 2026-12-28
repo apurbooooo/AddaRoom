@@ -71,6 +71,14 @@ describe("validateDataPacket", () => {
     expect(validateDataPacket({ ...base, emoji: "x".repeat(100) })).toBeNull();
   });
 
+  it("validates message_reaction packets", () => {
+    const base = { type: "message_reaction", id: "mr1", senderId: "p1", senderName: "A", messageId: "m1", emoji: "❤️", timestamp: Date.now() };
+    expect(validateDataPacket(base)).not.toBeNull();
+    expect(validateDataPacket({ ...base, emoji: null })).not.toBeNull();
+    expect(validateDataPacket({ ...base, emoji: "💣" })).toBeNull();
+    expect(validateDataPacket({ ...base, messageId: "" })).toBeNull();
+  });
+
   it("validates typing and hand-raise booleans", () => {
     expect(
       validateDataPacket({ type: "typing", senderId: "p1", senderName: "A", isTyping: true }),

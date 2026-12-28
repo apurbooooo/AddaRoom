@@ -107,6 +107,17 @@ export interface ReactionPacket {
   timestamp: number;
 }
 
+export interface MessageReactionPacket {
+  type: "message_reaction";
+  id: string;
+  senderId: string;
+  senderName: string;
+  messageId: string;
+  /** null removes the sender's reaction from the message. */
+  emoji: string | null;
+  timestamp: number;
+}
+
 export interface TypingPacket {
   type: "typing";
   senderId: string;
@@ -155,6 +166,7 @@ export interface ZoomPresencePacket {
 export type LiveKitDataPacket =
   | ChatMessagePacket
   | ReactionPacket
+  | MessageReactionPacket
   | TypingPacket
   | HandRaisePacket
   | HostCommandPacket

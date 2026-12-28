@@ -730,6 +730,8 @@ export function RoomView({
     clearSendError,
     sendMessage,
     sendReaction,
+    messageReactions,
+    sendMessageReaction,
     sendTyping,
     toggleHandRaise,
     sendHostBroadcast,
@@ -2848,6 +2850,8 @@ export function RoomView({
                       messages={messages}
                       currentParticipantId={session.participantId}
                       onSendMessage={sendMessage}
+                      messageReactions={messageReactions}
+                      onReactToMessage={sendMessageReaction}
                       onSendTyping={sendTyping}
                       typingUsers={typingUsers}
                     />
@@ -2868,6 +2872,8 @@ export function RoomView({
               messages={messages}
               currentParticipantId={session.participantId}
               onSendMessage={sendMessage}
+              messageReactions={messageReactions}
+              onReactToMessage={sendMessageReaction}
               onSendTyping={sendTyping}
               typingUsers={typingUsers}
             />
