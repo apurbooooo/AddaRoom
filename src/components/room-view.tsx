@@ -19,6 +19,7 @@ import { InviteModal } from "@/components/invite-modal";
 import { HostControlsDialog } from "@/components/host/host-controls-dialog";
 import { FloatingReactions } from "@/components/social/floating-reactions";
 import { BrandLogo, BrandMark } from "@/components/brand-logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { RoomSidebarLeft } from "@/components/room/room-sidebar-left";
 import { MediaQueuePanel } from "@/components/room/media-queue-panel";
 import { MediaStage } from "@/components/room/media-stage";
@@ -2522,6 +2523,7 @@ export function RoomView({
               <Crown className="w-4 h-4" />
             </button>
           )}
+          <span className="hidden sm:block"><ThemeToggle /></span>
           <button
             onClick={() => void handleCopyInviteLink()}
             className="hidden sm:grid min-w-10 min-h-10 w-10 h-10 rounded-xl border border-[#2a2a2a] bg-[#111] text-gray-300 place-items-center hover:bg-[#1a1a1a] transition-colors"
@@ -2600,6 +2602,10 @@ export function RoomView({
                   >
                     <Settings2 className="w-4 h-4 text-brand" /> Camera, mic &amp; speaker
                   </button>
+                  <div className="flex items-center justify-between gap-3 rounded-xl px-3 min-h-11 text-sm text-gray-200">
+                    <span>White / Dark mode</span>
+                    <ThemeToggle />
+                  </div>
                 </div>
               </>
             )}

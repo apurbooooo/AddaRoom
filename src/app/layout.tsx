@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { InteractionGuard } from "@/components/interaction-guard";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "AddaRoom — Your Circle. Your Room. Your Adda.",
@@ -39,6 +40,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <body className="min-h-[100dvh] bg-[#070A12] text-white flex flex-col" suppressHydrationWarning>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <InteractionGuard />
         {children}
       </body>

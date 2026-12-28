@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/brand-logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 // Dialogs (and the QR decoder they pull in) load on demand instead of
 // inflating the landing bundle for every visitor.
@@ -106,6 +107,7 @@ export default function LandingPage() {
         <div className="site-nav__inner">
           <BrandLogo size="md" />
           <div className="flex items-center gap-2 sm:gap-3">
+            <ThemeToggle />
             <button className="nav-link" onClick={() => setIsJoinCodeOpen(true)}>
               <span className="hidden sm:inline">Join with code</span>
               <span className="sm:hidden">Join</span>

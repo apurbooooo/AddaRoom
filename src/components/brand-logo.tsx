@@ -36,36 +36,68 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
       aria-label={ariaLabel}
     >
       {symbolOnly ? (
+        <>
+        <Image
+          src="/logos/addaroom_icon_mark.svg?v=2"
+          alt="AddaRoom"
+          width={current.height}
+          height={current.height}
+          className="logo-light logo-light--mark object-contain"
+          style={{ width: current.height, height: current.height }}
+          priority
+          unoptimized
+        />
         <Image
           src="/logos/addaroom_icon_mark_dark.svg?v=2"
           alt="AddaRoom"
           width={current.height}
           height={current.height}
-          className="object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+          className="logo-dark object-contain transition-transform duration-300 group-hover:scale-[1.03]"
           style={{ width: current.height, height: current.height }}
           priority
           unoptimized
         />
+        </>
       ) : (
         <>
           {/* Compact / mobile: icon mark only, so the header stays uncrowded. */}
+          <Image
+            src="/logos/addaroom_icon_mark.svg?v=2"
+            alt="AddaRoom"
+            width={current.height}
+            height={current.height}
+            className="logo-light logo-light--icon object-contain"
+            style={{ width: current.height, height: current.height }}
+            priority
+            unoptimized
+          />
           <Image
             src="/logos/addaroom_icon_mark_dark.svg?v=2"
             alt="AddaRoom"
             width={current.height}
             height={current.height}
-            className="object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:hidden"
+            className="logo-dark object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:hidden"
             style={{ width: current.height, height: current.height }}
             priority
             unoptimized
           />
           {/* Desktop: full horizontal logo. */}
           <Image
+            src="/logos/addaroom_full_logo.svg?v=2"
+            alt="AddaRoom"
+            width={current.fullWidth}
+            height={current.height}
+            className="logo-light logo-light--full object-contain"
+            style={{ width: current.fullWidth, height: current.height }}
+            priority
+            unoptimized
+          />
+          <Image
             src="/logos/addaroom_full_logo_dark.svg?v=2"
             alt="AddaRoom"
             width={current.fullWidth}
             height={current.height}
-            className="hidden object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:block"
+            className="logo-dark hidden object-contain transition-transform duration-300 group-hover:scale-[1.03] sm:block"
             style={{ width: current.fullWidth, height: current.height }}
             priority
             unoptimized
@@ -87,14 +119,25 @@ export function BrandLogo({ size = "md", withTagline = false, symbolOnly = false
 /** Standalone icon mark (loading / splash / empty states), subtle pulse. */
 export function BrandMark({ size = 48, pulse = false, className = "" }: { size?: number; pulse?: boolean; className?: string }) {
   return (
+    <>
+    <Image
+      src="/logos/addaroom_icon_mark.svg?v=2"
+      alt="AddaRoom"
+      width={size}
+      height={size}
+      className={`logo-light logo-light--mark object-contain ${pulse ? "animate-pulse" : ""} ${className}`}
+      style={{ width: size, height: size }}
+      unoptimized
+    />
     <Image
       src="/logos/addaroom_icon_mark_dark.svg?v=2"
       alt="AddaRoom"
       width={size}
       height={size}
-      className={`object-contain ${pulse ? "animate-pulse" : ""} ${className}`}
+      className={`logo-dark object-contain ${pulse ? "animate-pulse" : ""} ${className}`}
       style={{ width: size, height: size }}
       unoptimized
     />
+    </>
   );
 }
