@@ -1,7 +1,8 @@
 export function isPlaybackAudioInput(device: MediaDeviceInfo): boolean {
+  const label = device.label.trim().replaceAll("_", " ");
   return device.kind === "audioinput" &&
     !!device.deviceId &&
-    /^(?:monitor (?:of|source of)\b)|\b(?:stereo mix|what u hear|blackhole|cable output|loopback)\b/i.test(device.label);
+    /^(?:monitor (?:of|source of)\b)|\b(?:stereo mix|mixage stéréo|stereomix|what (?:u|you) hear|blackhole|cable output|voicemeeter (?:aux )?output|loopback)\b/i.test(label);
 }
 
 export function isMonitoredSpeaker(inputLabel: string, speakerLabel: string): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBitrateKbps, extractRtcStats, mapLiveKitQuality, readSelectedPairRtt, validateNetworkTelemetry } from "@/lib/network-stats";
+import { computeBitrateKbps, extractRtcStats, inboundAudioCounters, inboundAudioSignalDb, mapLiveKitQuality, readSelectedPairRtt, validateNetworkTelemetry } from "@/lib/network-stats";
 import { ConnectionQuality } from "livekit-client";
 
 describe("network telemetry", () => {
@@ -82,5 +82,17 @@ describe("network telemetry", () => {
     // 250000 bytes in 1s = 2000 kbps.
     expect(computeBitrateKbps(previous, current)).toBe(2000);
     expect(computeBitrateKbps(null, current)).toBeNull();
+  });
+
+  it("distinguishes silent packets from audio and from browsers without energy counters", () => {
+    const read = (bytesReceived: number, totalAudioEnergy?: number, totalSamplesDuration?: number) =>
+      inboundAudioCounters(new Map([["audio", {
+        type: "inbound-rtp", kind: "audio", bytesReceived, totalAudioEnergy, totalSamplesDuration,
+      }]]) as unknown as RTCStatsReport)!;
+    const previous = read(200, 0.05, 1);
+    expect(inboundAudioSignalDb(previous, read(400, 0.05, 2))).toBe(-Infinity);
+    expect(inboundAudioSignalDb(previous, read(400, 0.06, 2))).toBe(-20);
+    expect(inboundAudioSignalDb(previous, read(400))).toBeNull();
+    expect(inboundAudioSignalDb(previous, read(5, 0, 0))).toBeNull();
   });
 });

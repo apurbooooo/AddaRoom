@@ -413,6 +413,38 @@ interface ScreenShareStartOptions {
   capturePlayback?: () => Promise<MediaStreamTrack>;
 }
 
+function createScreenAudioTrack(audio: MediaStreamTrack): LocalAudioTrack {
+  const track = new LocalAudioTrack(audio, undefined, false);
+  track.source = Track.Source.ScreenShareAudio;
+  try { audio.contentHint = "music"; } catch { /* hint only */ }
+  return track;
+}
+
+/** Add an explicitly selected playback input to an active video-only share. */
+export async function publishScreenPlaybackAudio(
+  participant: ScreenSharePublisher,
+  mode: ScreenShareQualityMode,
+  display: MediaStreamTrack,
+  capture: () => Promise<MediaStreamTrack>,
+): Promise<ShareAudioSettings> {
+  const audio = await capture();
+  let track: LocalAudioTrack | undefined;
+  let published = false;
+  try {
+    if (display.readyState !== "live") throw new Error("Screen sharing ended before audio was ready.");
+    track = createScreenAudioTrack(audio);
+    await participant.publishTrack(track, getScreenSharePublishOptions(mode));
+    published = true;
+    if (display.readyState !== "live") throw new Error("Screen sharing ended while audio was being published.");
+    return audio.getSettings() as ShareAudioSettings;
+  } catch (error) {
+    if (published && track) await participant.unpublishTrack(track).catch(() => {});
+    if (track) track.stop();
+    else audio.stop();
+    throw error;
+  }
+}
+
 /**
  * Start a screen share by calling getDisplayMedia ourselves and
  * publishing the tracks with publishTrack, bypassing
@@ -463,11 +495,7 @@ export async function startScreenShareDirect(
   if (options.contentHint) {
     try { videoTrack.contentHint = options.contentHint; } catch { /* hint only */ }
   }
-  const localAudio = audioTrack ? new LocalAudioTrack(audioTrack, undefined, false) : null;
-  if (audioTrack && localAudio) {
-    localAudio.source = Track.Source.ScreenShareAudio;
-    try { audioTrack.contentHint = "music"; } catch { /* hint only */ }
-  }
+  const localAudio = audioTrack ? createScreenAudioTrack(audioTrack) : null;
 
   const published: Array<LocalVideoTrack | LocalAudioTrack> = [];
   try {

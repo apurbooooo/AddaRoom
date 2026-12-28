@@ -13,6 +13,9 @@ describe("screen share playback input", () => {
     const capture = vi.fn();
     expect(isPlaybackAudioInput(monitor)).toBe(true);
     expect(isPlaybackAudioInput({ ...monitor, label: "Stereo Mix" })).toBe(true);
+    expect(isPlaybackAudioInput({ ...monitor, label: "Mixage stéréo (Realtek Audio)" })).toBe(true);
+    expect(isPlaybackAudioInput({ ...monitor, label: "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)" })).toBe(true);
+    expect(isPlaybackAudioInput({ ...monitor, label: "PipeWire_Virtual_Loopback" })).toBe(true);
     expect(isPlaybackAudioInput({ ...monitor, deviceId: "" })).toBe(false);
     await expect(capturePlaybackAudio(mic, capture)).rejects.toThrow("playback monitor");
     expect(capture).not.toHaveBeenCalled();

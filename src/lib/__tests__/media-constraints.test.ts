@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SHARE_QUALITY_MODE,
   SHARE_QUALITY_OPTIONS,
@@ -15,6 +15,7 @@ import {
   shareQualityOption,
   describeShareAudio,
   startScreenShareDirect,
+  publishScreenPlaybackAudio,
 } from "@/lib/media-constraints";
 
 describe("screen share capture presets", () => {
@@ -258,6 +259,23 @@ describe("shareAudioQuality", () => {
       { source: "screen_share", hint: "motion" },
       { source: "screen_share_audio", hint: "music" },
     ]);
+
+    published.length = 0;
+    const display = fakeTrack("video") as unknown as MediaStreamTrack;
+    await publishScreenPlaybackAudio(participant, "movie", display, async () => fakeTrack("audio") as unknown as MediaStreamTrack);
+    expect(published).toEqual([{ source: "screen_share_audio", hint: "music" }]);
+  });
+
+  it("stops a late playback capture if screen sharing ends while the picker is open", async () => {
+    const audio = { stop: vi.fn() } as unknown as MediaStreamTrack;
+    const display = { readyState: "live" };
+    const participant = { publishTrack: vi.fn(), unpublishTrack: vi.fn() };
+    await expect(publishScreenPlaybackAudio(participant, "movie", display as MediaStreamTrack, async () => {
+      display.readyState = "ended";
+      return audio;
+    })).rejects.toThrow("Screen sharing ended before audio was ready");
+    expect(audio.stop).toHaveBeenCalledOnce();
+    expect(participant.publishTrack).not.toHaveBeenCalled();
   });
 
   it("propagates picker cancellation after one request", async () => {

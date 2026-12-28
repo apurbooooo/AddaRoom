@@ -280,6 +280,8 @@ export interface InboundAudioCounters {
   bytesReceived: number;
   packetsReceived: number;
   packetsLost: number;
+  totalAudioEnergy: number | null;
+  totalSamplesDuration: number | null;
 }
 
 /** Cumulative inbound-audio counters from a receiver stats report
@@ -289,13 +291,30 @@ export function inboundAudioCounters(
 ): InboundAudioCounters | null {
   if (!report) return null;
   let found = false;
-  const counters: InboundAudioCounters = { bytesReceived: 0, packetsReceived: 0, packetsLost: 0 };
+  const counters: InboundAudioCounters = {
+    bytesReceived: 0, packetsReceived: 0, packetsLost: 0,
+    totalAudioEnergy: null, totalSamplesDuration: null,
+  };
   report.forEach((stat: any) => {
     if (stat.type !== "inbound-rtp" || stat.kind !== "audio") return;
     found = true;
     if (typeof stat.bytesReceived === "number") counters.bytesReceived += stat.bytesReceived;
     if (typeof stat.packetsReceived === "number") counters.packetsReceived += stat.packetsReceived;
     if (typeof stat.packetsLost === "number" && stat.packetsLost > 0) counters.packetsLost += stat.packetsLost;
+    if (Number.isFinite(stat.totalAudioEnergy) && Number.isFinite(stat.totalSamplesDuration)) {
+      counters.totalAudioEnergy = (counters.totalAudioEnergy ?? 0) + stat.totalAudioEnergy;
+      counters.totalSamplesDuration = (counters.totalSamplesDuration ?? 0) + stat.totalSamplesDuration;
+    }
   });
   return found ? counters : null;
+}
+
+/** Average signal level over the stats interval, independently of RTP bitrate. */
+export function inboundAudioSignalDb(previous: InboundAudioCounters, current: InboundAudioCounters): number | null {
+  if (previous.totalAudioEnergy === null || current.totalAudioEnergy === null ||
+    previous.totalSamplesDuration === null || current.totalSamplesDuration === null) return null;
+  const energy = current.totalAudioEnergy - previous.totalAudioEnergy;
+  const duration = current.totalSamplesDuration - previous.totalSamplesDuration;
+  if (energy < 0 || duration <= 0) return null;
+  return Math.round(10 * Math.log10(energy / duration));
 }

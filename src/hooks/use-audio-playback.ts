@@ -54,10 +54,10 @@ export function useAudioPlayback(room: Room | undefined) {
     const unlock = () => {
       void startAudio();
     };
-    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("click", unlock);
     window.addEventListener("keydown", unlock);
     return () => {
-      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("click", unlock);
       window.removeEventListener("keydown", unlock);
     };
   }, [room, startAudio]);

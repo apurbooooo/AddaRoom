@@ -41,12 +41,12 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, isScreenShareSupported, loadShareQualityMode, saveShareQualityMode, shareAudioQuality, startScreenShareDirect, type ShareAudioSettings } from "@/lib/media-constraints";
+import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, isScreenShareSupported, loadShareQualityMode, publishScreenPlaybackAudio, saveShareQualityMode, shareAudioQuality, startScreenShareDirect, type ShareAudioSettings } from "@/lib/media-constraints";
 import { capturePlaybackAudio, isMonitoredSpeaker, isPlaybackAudioInput } from "@/lib/share-audio-input";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
-import { inboundAudioCounters } from "@/lib/network-stats";
+import { inboundAudioCounters, inboundAudioSignalDb, type InboundAudioCounters } from "@/lib/network-stats";
 import { useMicrophoneMonitor } from "@/hooks/use-microphone-monitor";
 import {
   createRoomConnectionAttempt,
@@ -490,6 +490,7 @@ export function RoomView({
   // Audio playback hook — handles iOS Safari audio unlock
   const { canPlayAudio, startAudio } = useAudioPlayback(room ?? undefined);
   const networkMetrics = useNetworkTelemetry(room ?? undefined);
+  const hasLocalScreenAudio = !!room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
   const activeMicTrack = room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
 
   // Noise filter (WebRTC & LiveKit Krisp AI) + fullscreen hooks
@@ -511,7 +512,7 @@ export function RoomView({
   const { isFullscreen, isSupported: isFullscreenSupported, toggleFullscreen } = useFullscreen();
 
   useEffect(() => {
-    if (screenAudioAvailable === null) return;
+    if (screenAudioAvailable !== true) return;
     const timer = window.setTimeout(() => setScreenAudioAvailable(null), 8000);
     return () => window.clearTimeout(timer);
   }, [screenAudioAvailable]);
@@ -521,7 +522,7 @@ export function RoomView({
   // a "trash sound" screenshot shows whether packets arrive clean.
   useEffect(() => {
     if (!isNetworkPanelOpen) { setViewerShareAudio(null); return; }
-    let previous: { bytes: number; at: number } | null = null;
+    let previous: { receiver: RTCRtpReceiver; counters: InboundAudioCounters; at: number } | null = null;
     let cancelled = false;
     const sample = async () => {
       const sharer = remoteParticipants.find(
@@ -530,19 +531,32 @@ export function RoomView({
       const track = sharer?.getTrackPublication(Track.Source.ScreenShareAudio)?.track as
         | { receiver?: RTCRtpReceiver }
         | undefined;
-      if (!track?.receiver?.getStats) { if (!cancelled) setViewerShareAudio(null); return; }
+      const receiver = track?.receiver;
+      if (!receiver?.getStats) {
+        previous = null;
+        if (!cancelled) setViewerShareAudio(null);
+        return;
+      }
       try {
-        const counters = inboundAudioCounters(await track.receiver.getStats());
-        if (cancelled || !counters) return;
+        const counters = inboundAudioCounters(await receiver.getStats());
+        if (cancelled) return;
+        if (!counters) {
+          previous = null;
+          setViewerShareAudio(null);
+          return;
+        }
         const now = Date.now();
-        const kbps = previous && now > previous.at
-          ? Math.round(((counters.bytesReceived - previous.bytes) * 8) / (now - previous.at))
+        const last = previous?.receiver === receiver ? previous : null;
+        const kbps = last && now > last.at && counters.bytesReceived >= last.counters.bytesReceived
+          ? Math.round(((counters.bytesReceived - last.counters.bytesReceived) * 8) / (now - last.at))
           : null;
-        previous = { bytes: counters.bytesReceived, at: now };
+        const signal = last ? inboundAudioSignalDb(last.counters, counters) : null;
+        const level = signal === null ? "" : signal === -Infinity ? " · silent" : ` · signal ${signal} dBFS`;
+        previous = { receiver, counters, at: now };
         const total = counters.packetsReceived + counters.packetsLost;
         const loss = total > 0 ? Math.round((counters.packetsLost / total) * 1000) / 10 : 0;
         setViewerShareAudio(
-          `Share audio in: ${kbps === null ? "…" : `${kbps} kbps`} · loss ${loss}%`,
+          `Share audio in: ${kbps === null ? "…" : `${kbps} kbps`} · loss ${loss}%${level}`,
         );
       } catch { /* stats unavailable during reconnect */ }
     };
@@ -1175,7 +1189,11 @@ export function RoomView({
       if (pub.source === Track.Source.Camera) {
         setIsVideoEnabled(false);
       }
-      if (pub.source === Track.Source.ScreenShareAudio) setScreenAudioAvailable(false);
+      if (pub.source === Track.Source.ScreenShareAudio) {
+        setScreenAudioAvailable(false);
+        setShareAudioDiag(null);
+        setShareAudioPoor(false);
+      }
       if (pub.source === Track.Source.ScreenShare) {
         // Browser "Stop sharing" ends the video track; make sure the
         // share-audio track does not stay published on its own.
@@ -1838,6 +1856,60 @@ export function RoomView({
       }
     });
 
+  const playbackRoutingAllowed = (targetRoom: Room, input: MediaDeviceInfo) => {
+    const output = selectedSpeakerId
+      ? deviceList.speakers.find((device) => device.deviceId === selectedSpeakerId)
+      : deviceList.speakers[0];
+    if (output && isMonitoredSpeaker(input.label, output.label)) {
+      pushToast("error", "Choose a separate room speaker so incoming voices are not captured by the screen audio input.", "screen-share-audio");
+      return false;
+    }
+    const mic = targetRoom.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+    if (targetRoom.localParticipant.isMicrophoneEnabled &&
+      (mic?.label === input.label || mic?.getSettings().deviceId === input.deviceId)) {
+      pushToast("error", "Choose your physical microphone before sharing this playback input.", "screen-share-audio");
+      return false;
+    }
+    return true;
+  };
+
+  const reportShareAudio = (targetRoom: Room, settings: ShareAudioSettings, displaySurface?: string, usesPlaybackInput = false) => {
+    const audio = targetRoom.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track;
+    if (!audio) return;
+    const captureSettings: ShareAudioSettings = {
+      ...settings,
+      source: usesPlaybackInput ? "playback input" : undefined,
+      displaySurface,
+    };
+    console.info("[AddaRoom] share audio settings", captureSettings);
+    void boostShareAudioSender((audio as { sender?: RTCRtpSender }).sender);
+    const diag = describeShareAudio(captureSettings);
+    const quality = shareAudioQuality(captureSettings);
+    setScreenAudioAvailable(true);
+    setShareAudioDiag(diag);
+    setShareAudioPoor(quality === "poor");
+    pushToast(quality === "poor" ? "error" : quality === "good" ? "success" : "info", diag, "screen-share-audio");
+    if ((usesPlaybackInput || displaySurface !== "browser") && targetRoom.localParticipant.isMicrophoneEnabled) {
+      pushToast("info", "Your mic is on during desktop audio sharing. Use headphones if others hear feedback.", "screen-share-feedback");
+    }
+  };
+
+  const handleAddScreenAudio = () =>
+    withPendingGuard("screen-share", async () => {
+      if (!room || !playbackInput || !isScreenShareAllowed) return;
+      const participant = room.localParticipant;
+      const display = participant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack;
+      if (!display || participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track) return;
+      if (!playbackRoutingAllowed(room, playbackInput)) return;
+      try {
+        const settings = await publishScreenPlaybackAudio(participant, qualityMode, display, () => capturePlaybackAudio(playbackInput));
+        reportShareAudio(room, settings, (display.getSettings() as ShareAudioSettings).displaySurface, true);
+      } catch (error) {
+        console.warn("Failed to add screen audio:", error);
+        pushToast("error", "Could not capture the selected playback input. Check the browser permission and audio device.", "screen-share-audio");
+      }
+    });
+
   const handleToggleScreenShare = () =>
     withPendingGuard("screen-share", async () => {
       if (!room) return;
@@ -1853,21 +1925,7 @@ export function RoomView({
             pushToast("error", "That playback input is unavailable. Reconnect it or choose Browser picker in Devices.", "screen-share-audio");
             return;
           }
-          if (playbackInput) {
-            const output = selectedSpeakerId
-              ? deviceList.speakers.find((device) => device.deviceId === selectedSpeakerId)
-              : deviceList.speakers[0];
-            if (output && isMonitoredSpeaker(playbackInput.label, output.label)) {
-              pushToast("error", "Screen audio and the room speaker use the same output. Choose a separate room speaker or a dedicated playback input in Devices.", "screen-share-audio");
-              return;
-            }
-            const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
-            if (room.localParticipant.isMicrophoneEnabled &&
-              (mic?.label === playbackInput.label || mic?.getSettings().deviceId === playbackInput.deviceId)) {
-              pushToast("error", "Choose your physical microphone before sharing this playback input.", "screen-share-audio");
-              return;
-            }
-          }
+          if (playbackInput && !playbackRoutingAllowed(room, playbackInput)) return;
           // Ask once, in the click gesture, so chat messages can
           // notify the sharer while they watch in another app.
           if (notificationPermission === "default") requestNotifications();
@@ -1879,39 +1937,15 @@ export function RoomView({
             capturePlayback: playbackInput ? () => capturePlaybackAudio(playbackInput) : undefined,
           });
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
-          const audioPublication = room.localParticipant.getTrackPublication(
-            Track.Source.ScreenShareAudio,
-          );
-          setScreenAudioAvailable(!!audioPublication?.track);
-          // Feedback guard: open mic + system/playback share audio on
-          // speakers loops the share back into the room as blast noise.
-          if (audioPublication?.track && room.localParticipant.isMicrophoneEnabled) {
-            pushToast("info", "Your mic is on while sharing system sound — mute it or use headphones so friends don't hear feedback noise.", "screen-share-audio");
-          }
-          if (audioPublication?.track && shareStart.audioSettings) {
-            const captureSettings: ShareAudioSettings = {
-              ...shareStart.audioSettings,
-              source: playbackInput ? "playback input" : undefined,
-              displaySurface: shareStart.displaySurface ?? undefined,
-            };
-            console.info("[AddaRoom] share audio settings", captureSettings);
-            void boostShareAudioSender((audioPublication.track as { sender?: RTCRtpSender }).sender);
-            const diag = describeShareAudio(captureSettings);
-            const quality = shareAudioQuality(captureSettings);
-            setShareAudioDiag(diag);
-            setShareAudioPoor(quality === "poor");
-            pushToast(
-              quality === "poor" ? "error" : quality === "good" ? "success" : "info",
-              diag,
-              "screen-share-audio",
-            );
-          }
-          if (!audioPublication?.track) {
+          if (shareStart.audioSettings) {
+            reportShareAudio(room, shareStart.audioSettings, shareStart.displaySurface ?? undefined, !!playbackInput);
+          } else {
+            setScreenAudioAvailable(false);
             pushToast(
               "error",
               isFirefoxBrowser()
-                ? "Firefox shared video only. For PC sound, select a playback input in Devices before sharing, or use the 🎬 Movie stream."
-                : "The browser shared video only. Try Entire screen + “Also share system audio” if offered, or share a browser tab with “Share tab audio” enabled.",
+                ? "Firefox shared video only. Open Devices and add a playback input for PC sound."
+                : "The browser shared video only. For YouTube, share its browser tab with “Share tab audio” enabled, or add a playback input in Devices.",
               "screen-share-audio",
             );
           }
@@ -2826,7 +2860,8 @@ export function RoomView({
                 <select
                   value={shareAudioInputId}
                   onChange={(event) => setShareAudioInputId(event.target.value)}
-                  disabled={isScreenSharing}
+                  disabled={isScreenSharing && hasLocalScreenAudio}
+                  aria-label="Screen audio input"
                   className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand disabled:opacity-50"
                 >
                   <option value="">Browser picker</option>
@@ -2839,13 +2874,20 @@ export function RoomView({
               <p className="mt-1 text-[11px] text-gray-400">
                 To share PC audio through a playback input, route the media player to it and use a separate output for room voices.
               </p>
-              {playbackInputs.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void allowPlaybackInputSelection()}
+                className="mt-1 text-xs font-semibold text-brand"
+              >
+                List playback inputs
+              </button>
+              {isScreenSharing && !hasLocalScreenAudio && playbackInput && (
                 <button
                   type="button"
-                  onClick={() => void allowPlaybackInputSelection()}
-                  className="mt-1 text-xs font-semibold text-brand"
+                  onClick={() => void handleAddScreenAudio()}
+                  className="mt-2 block rounded-lg border border-brand/40 px-3 py-2 text-xs font-semibold text-brand"
                 >
-                  List playback inputs
+                  Share playback audio
                 </button>
               )}
             </div>
@@ -2927,9 +2969,20 @@ export function RoomView({
 
           {screenAudioAvailable === false && isScreenSharing && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-xl border border-amber-400/30 bg-black/90 px-3 py-2 text-xs text-amber-100 shadow-xl flex items-start gap-2" role="status">
-              <span>
-                System audio was not captured. In Chrome, choose a browser tab and enable “Share tab audio”, or select system audio in the picker when available.
-              </span>
+              <div>
+                <p>Video only. Friends cannot hear this screen yet.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDevicePanelOpen(true);
+                    setIsNetworkPanelOpen(false);
+                    void deviceList.refreshDevices();
+                  }}
+                  className="mt-1 font-semibold underline"
+                >
+                  Add playback audio
+                </button>
+              </div>
               <button
                 onClick={() => setScreenAudioAvailable(null)}
                 className="p-0.5 rounded hover:bg-amber-400/20 flex-shrink-0"

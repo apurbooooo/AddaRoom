@@ -22,7 +22,7 @@ import {
     type ZoomerPresence,
 } from "@/lib/viewing-options";
 import { fullscreenStrategy } from "@/lib/mobile-support";
-import { attachRampVolume, ensureShareAudioLimiter, resumeShareAudio, shareAudioContextRunning } from "@/lib/share-audio-output";
+import { attachRampVolume } from "@/lib/share-audio-output";
 import { shareQualityOption, shouldRenderLiveScreenVideo } from "@/lib/media-constraints";
 import { ShareQualityPicker } from "./share-quality-picker";
 import { useEffect, useRef, useState } from "react";
@@ -88,12 +88,18 @@ export function ScreenShareStage({
     const attachStartedAtRef = useRef(0);
     const playShareAudio = () => {
         const audio = audioRef.current;
-        if (!audio) return;
-        ensureShareAudioLimiter(audio);
-        void resumeShareAudio(audio);
-        audio.play()
-            .then(() => setNeedsTapForSound(!shareAudioContextRunning(audio)))
-            .catch(() => setNeedsTapForSound(true));
+        const source = audio?.srcObject;
+        if (!audio || !(source instanceof MediaStream) || !source.getAudioTracks().length) return;
+        // Keep live WebRTC tracks on the native element. Routing them
+        // through createMediaElementSource can bypass the selected output
+        // or leave the Web Audio graph silent despite incoming packets.
+        void audio.play().then(
+            () => { if (audioRef.current === audio && audio.srcObject === source) setNeedsTapForSound(false); },
+            (error: unknown) => {
+                if (audioRef.current === audio && audio.srcObject === source &&
+                    (error as DOMException | undefined)?.name !== "AbortError") setNeedsTapForSound(true);
+            },
+        );
     };
 
     const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -199,14 +205,20 @@ export function ScreenShareStage({
 
         const handleTrackUnsubscribed = (track: any) => {
             if (track.source === Track.Source.ScreenShare && videoRef.current) track.detach(videoRef.current);
-            if (track.source === Track.Source.ScreenShareAudio && audioRef.current) track.detach(audioRef.current);
+            if (track.source === Track.Source.ScreenShareAudio && audioRef.current) {
+                track.detach(audioRef.current);
+                setNeedsTapForSound(false);
+            }
         };
         const handleTrackPublished = (publication: any) => {
             if (publication?.source === Track.Source.ScreenShare || publication?.source === Track.Source.ScreenShareAudio) attachTrack();
         };
         const handleTrackUnpublished = (publication: any) => {
             if (publication?.source === Track.Source.ScreenShare && videoRef.current) publication.track?.detach(videoRef.current);
-            if (publication?.source === Track.Source.ScreenShareAudio && audioRef.current) publication.track?.detach(audioRef.current);
+            if (publication?.source === Track.Source.ScreenShareAudio && audioRef.current) {
+                publication.track?.detach(audioRef.current);
+                setNeedsTapForSound(false);
+            }
         };
 
         participant.on("trackSubscribed", handleTrackSubscribed);
@@ -555,8 +567,8 @@ export function ScreenShareStage({
             ref={containerRef}
             data-zoom-stage
             onPointerMove={revealControls}
-            onPointerDown={() => { if (!isLocal) playShareAudio(); }}
             onClick={(event) => {
+                if (!isLocal && needsTapForSound) playShareAudio();
                 // Tap the video/stage itself toggles chrome in fullscreen;
                 // taps on buttons/inputs keep their own behavior.
                 if (!isFullscreen) return;
@@ -616,7 +628,7 @@ export function ScreenShareStage({
             {!isLocal && needsTapForSound && !isMuted && (
                 <button
                     type="button"
-                    onClick={playShareAudio}
+                    onClick={(event) => { event.stopPropagation(); playShareAudio(); }}
                     className="absolute bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-brand/40 bg-black/85 px-4 py-2 text-xs font-semibold text-brand shadow-lg"
                     aria-label="Tap for sound"
                 >
