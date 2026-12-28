@@ -226,10 +226,10 @@ describe("shareAudioQuality", () => {
       getAudioTracks() { return this.tracks; }
       getVideoTracks() { return this.tracks; }
     };
-    const result = await startScreenShareDirect(participant as never, "movie", async (c) => {
+    const result = await startScreenShareDirect(participant, "movie", { getDisplayMedia: async (c) => {
       calls.push(c);
       return stream as never;
-    });
+    } });
     expect(calls).toEqual([getDisplayMediaConstraints("movie")]);
     expect(published).toEqual([
       { source: "screen_share", hint: "motion" },
@@ -239,22 +239,58 @@ describe("shareAudioQuality", () => {
     expect(result.displaySurface).toBe("monitor");
 
     published.length = 0;
-    const silent = await startScreenShareDirect(participant, "movie", async () => ({
+    const silent = await startScreenShareDirect(participant, "movie", { getDisplayMedia: async () => ({
       ...stream, getAudioTracks: () => [],
-    }) as unknown as MediaStream);
+    }) as unknown as MediaStream });
     expect(silent).toEqual({ hasAudio: false, audioSettings: null, displaySurface: "monitor" });
     expect(published).toEqual([{ source: "screen_share", hint: "motion" }]);
+
+    published.length = 0;
+    const loopback = await startScreenShareDirect(participant, "movie", {
+      getDisplayMedia: async (constraints) => {
+        expect(constraints.audio).toBe(false);
+        return { ...stream, getAudioTracks: () => [] } as unknown as MediaStream;
+      },
+      capturePlayback: async () => fakeTrack("audio") as unknown as MediaStreamTrack,
+    });
+    expect(loopback.hasAudio).toBe(true);
+    expect(published).toEqual([
+      { source: "screen_share", hint: "motion" },
+      { source: "screen_share_audio", hint: "music" },
+    ]);
   });
 
   it("propagates picker cancellation after one request", async () => {
     const participant = { publishTrack: async () => {}, unpublishTrack: async () => {} };
     let cancelCalls = 0;
-    await expect(startScreenShareDirect(participant as never, "movie", async () => {
-      cancelCalls += 1;
-      const err = new Error("cancelled");
-      err.name = "NotAllowedError";
-      throw err;
+    let playbackCalls = 0;
+    await expect(startScreenShareDirect(participant, "movie", {
+      getDisplayMedia: async () => {
+        cancelCalls += 1;
+        throw new DOMException("cancelled", "NotAllowedError");
+      },
+      capturePlayback: async () => {
+        playbackCalls += 1;
+        throw new Error("Playback capture should not start");
+      },
     })).rejects.toThrow("cancelled");
     expect(cancelCalls).toBe(1);
+    expect(playbackCalls).toBe(0);
+  });
+
+  it("stops the screen capture if playback input permission is denied", async () => {
+    let stopped = false;
+    let published = false;
+    const video = { stop: () => { stopped = true; } };
+    const participant = { publishTrack: async () => { published = true; }, unpublishTrack: async () => {} };
+    await expect(startScreenShareDirect(participant, "movie", {
+      getDisplayMedia: async () => ({
+        getVideoTracks: () => [video],
+        getAudioTracks: () => [],
+      }) as unknown as MediaStream,
+      capturePlayback: async () => { throw new DOMException("denied", "NotAllowedError"); },
+    })).rejects.toThrow("Could not capture the selected screen audio input");
+    expect(stopped).toBe(true);
+    expect(published).toBe(false);
   });
 });

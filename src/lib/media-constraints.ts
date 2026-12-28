@@ -282,6 +282,7 @@ export interface ShareAudioSettings {
   autoGainControl?: boolean;
   voiceIsolation?: boolean;
   displaySurface?: string;
+  source?: "playback input";
 }
 
 /**
@@ -302,10 +303,11 @@ export function describeShareAudio(settings: ShareAudioSettings): string {
     flag("VI", settings.voiceIsolation),
   ].filter(Boolean);
   const surface = settings.displaySurface ? ` · ${settings.displaySurface}` : "";
+  const source = settings.source ? ` · ${settings.source}` : "";
   const quality = shareAudioQuality(settings);
   const status = quality === "poor" ? " ⚠️" : quality === "good" ? " ✓" : "";
   const tail = apm.length ? ` · ${apm.join(" · ")}` : "";
-  return `Share sound: ${channels}${rate}${tail}${surface}${status}`;
+  return `Share sound: ${channels}${rate}${tail}${surface}${source}${status}`;
 }
 
 /** Classify the capture settings exposed by the browser. */
@@ -356,7 +358,7 @@ export function shareQualityUploadMbps(mode: ScreenShareQualityMode): number | n
 }
 
 export interface DisplayMediaConstraintsLike {
-  audio: Record<string, unknown>;
+  audio: Record<string, unknown> | false;
   video: Record<string, unknown>;
   systemAudio: "include";
   windowAudio: "system";
@@ -406,6 +408,11 @@ interface ScreenSharePublisher {
   unpublishTrack: (track: LocalVideoTrack | LocalAudioTrack) => Promise<unknown>;
 }
 
+interface ScreenShareStartOptions {
+  getDisplayMedia?: (constraints: DisplayMediaConstraintsLike) => Promise<MediaStream>;
+  capturePlayback?: () => Promise<MediaStreamTrack>;
+}
+
 /**
  * Start a screen share by calling getDisplayMedia ourselves and
  * publishing the tracks with publishTrack, bypassing
@@ -422,15 +429,32 @@ interface ScreenSharePublisher {
 export async function startScreenShareDirect(
   participant: ScreenSharePublisher,
   mode: ScreenShareQualityMode,
-  getDisplayMedia: (constraints: DisplayMediaConstraintsLike) => Promise<MediaStream> =
-    (constraints) =>
+  {
+    getDisplayMedia = (constraints) =>
       navigator.mediaDevices.getDisplayMedia(constraints as DisplayMediaStreamOptions),
+    capturePlayback,
+  }: ScreenShareStartOptions = {},
 ): Promise<{ hasAudio: boolean; audioSettings: ShareAudioSettings | null; displaySurface: string | null }> {
-  const stream = await getDisplayMedia(getDisplayMediaConstraints(mode));
+  const constraints = getDisplayMediaConstraints(mode);
+  const stream = await getDisplayMedia(capturePlayback ? { ...constraints, audio: false } : constraints);
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     stream.getTracks().forEach((track) => track.stop());
     throw new Error("No video track in the screen capture.");
+  }
+  let audioTrack = stream.getAudioTracks()[0];
+  if (capturePlayback) {
+    stream.getAudioTracks().forEach((track) => track.stop());
+    try {
+      audioTrack = await capturePlayback();
+    } catch (error) {
+      videoTrack.stop();
+      throw new Error("Could not capture the selected screen audio input. Check its permissions or choose another input.", { cause: error });
+    }
+    if (videoTrack.readyState !== "live") {
+      audioTrack.stop();
+      throw new Error("Screen sharing ended before the audio input was ready.");
+    }
   }
   const options = getScreenShareOptions(mode);
   const publishOptions = getScreenSharePublishOptions(mode);
@@ -439,7 +463,6 @@ export async function startScreenShareDirect(
   if (options.contentHint) {
     try { videoTrack.contentHint = options.contentHint; } catch { /* hint only */ }
   }
-  const audioTrack = stream.getAudioTracks()[0];
   const localAudio = audioTrack ? new LocalAudioTrack(audioTrack, undefined, false) : null;
   if (audioTrack && localAudio) {
     localAudio.source = Track.Source.ScreenShareAudio;
@@ -451,8 +474,10 @@ export async function startScreenShareDirect(
     await participant.publishTrack(localVideo, publishOptions);
     published.push(localVideo);
     if (localAudio) {
+      if (videoTrack.readyState !== "live") throw new Error("Screen sharing ended before audio was published.");
       await participant.publishTrack(localAudio, publishOptions);
       published.push(localAudio);
+      if (videoTrack.readyState !== "live") throw new Error("Screen sharing ended while audio was being published.");
     }
   } catch (err) {
     for (const track of published) {

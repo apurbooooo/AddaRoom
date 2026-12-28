@@ -40,7 +40,8 @@ import {
   PublicParticipant,
   ScreenShareQualityMode,
 } from "@/types";
-import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, loadShareQualityMode, saveShareQualityMode, shareAudioQuality, startScreenShareDirect } from "@/lib/media-constraints";
+import { boostShareAudioSender, describeShareAudio, isFirefoxBrowser, isScreenShareSupported, loadShareQualityMode, saveShareQualityMode, shareAudioQuality, startScreenShareDirect, type ShareAudioSettings } from "@/lib/media-constraints";
+import { capturePlaybackAudio, isMonitoredSpeaker, isPlaybackAudioInput } from "@/lib/share-audio-input";
 import { isMovieParticipant } from "@/lib/movie-stream";
 import { MovieStreamDialog } from "@/components/room/movie-stream-dialog";
 import { useNetworkTelemetry } from "@/hooks/use-network-telemetry";
@@ -374,6 +375,9 @@ export function RoomView({
     () => readDevicePrefs().speakerId ?? "",
   );
   const deviceList = useDeviceList();
+  const [shareAudioInputId, setShareAudioInputId] = useState("");
+  const playbackInputs = deviceList.microphones.filter(isPlaybackAudioInput);
+  const playbackInput = playbackInputs.find((device) => device.deviceId === shareAudioInputId);
   // Desired mic/camera state, restored after retry/reconnect.
   const desiredMicRef = useRef(initialMedia?.micEnabled ?? false);
   const desiredCameraRef = useRef(initialMedia?.cameraEnabled ?? false);
@@ -1477,7 +1481,6 @@ export function RoomView({
 
   const applySpeakerPreference = useCallback(
     async (targetRoom: Room, speakerId: string) => {
-      if (!speakerId) return;
       const roomWithSink = targetRoom as Room & {
         switchActiveDevice?: (kind: string, deviceId: string) => Promise<boolean>;
       };
@@ -1501,6 +1504,11 @@ export function RoomView({
     [],
   );
 
+  const micUsesPlaybackInput = (micId: string) =>
+    Boolean(playbackInput &&
+      room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track &&
+      (micId || deviceList.microphones[0]?.deviceId) === playbackInput.deviceId);
+
   const handleToggleMic = () =>
     withPendingGuard("mic", async () => {
       if (!room) return;
@@ -1512,6 +1520,10 @@ export function RoomView({
         setMicError(
           "The host has muted your microphone. Ask the host to allow microphone access before unmuting.",
         );
+        return;
+      }
+      if (next && micUsesPlaybackInput(selectedMicId)) {
+        setMicError("Select your physical microphone in Devices. The playback input is already being shared.");
         return;
       }
       try {
@@ -1594,6 +1606,10 @@ export function RoomView({
 
   const handleSelectMicrophone = (deviceId: string) =>
     withPendingGuard("mic-device", async () => {
+      if (micUsesPlaybackInput(deviceId)) {
+        pushToast("error", "Choose your physical microphone. This playback input is already being shared.", "device-mic");
+        return;
+      }
       const previousDeviceId = selectedMicId;
       if (!room || !room.localParticipant.isMicrophoneEnabled) {
         // Applies on unmute via recapture, not the old muted track.
@@ -1683,6 +1699,15 @@ export function RoomView({
   const handleSelectSpeaker = (deviceId: string) =>
     withPendingGuard("speaker-device", async () => {
       const previousDeviceId = selectedSpeakerId;
+      const output = deviceId
+        ? deviceList.speakers.find((device) => device.deviceId === deviceId)
+        : deviceList.speakers[0];
+      if (playbackInput && output &&
+        room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track &&
+        isMonitoredSpeaker(playbackInput.label, output.label)) {
+        pushToast("error", "Choose a different room speaker so incoming voices are not sent back through the share.", "device-speaker");
+        return;
+      }
       if (!room) {
         setSelectedSpeakerId(deviceId);
         writeDevicePrefs({ speakerId: deviceId });
@@ -1798,6 +1823,20 @@ export function RoomView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, isMicAllowed, enableCameraWithFallback, enableMicrophoneWithFallback, applySpeakerPreference, pushToast, reapplyKrispIfNeeded]);
 
+  const allowPlaybackInputSelection = () =>
+    withPendingGuard("share-audio-devices", async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        try {
+          await deviceList.refreshDevices();
+        } finally {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+      } catch {
+        pushToast("error", "Allow audio device access in your browser to list playback inputs.", "screen-share-audio");
+      }
+    });
+
   const handleToggleScreenShare = () =>
     withPendingGuard("screen-share", async () => {
       if (!room) return;
@@ -1809,6 +1848,25 @@ export function RoomView({
       }
       try {
         if (next) {
+          if (shareAudioInputId && !playbackInput) {
+            pushToast("error", "That playback input is unavailable. Reconnect it or choose Browser picker in Devices.", "screen-share-audio");
+            return;
+          }
+          if (playbackInput) {
+            const output = selectedSpeakerId
+              ? deviceList.speakers.find((device) => device.deviceId === selectedSpeakerId)
+              : deviceList.speakers[0];
+            if (output && isMonitoredSpeaker(playbackInput.label, output.label)) {
+              pushToast("error", "Screen audio and the room speaker use the same output. Choose a separate room speaker or a dedicated playback input in Devices.", "screen-share-audio");
+              return;
+            }
+            const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+            if (room.localParticipant.isMicrophoneEnabled &&
+              (mic?.label === playbackInput.label || mic?.getSettings().deviceId === playbackInput.deviceId)) {
+              pushToast("error", "Choose your physical microphone before sharing this playback input.", "screen-share-audio");
+              return;
+            }
+          }
           // Ask once, in the click gesture, so chat messages can
           // notify the sharer while they watch in another app.
           if (notificationPermission === "default") requestNotifications();
@@ -1816,15 +1874,18 @@ export function RoomView({
           // setScreenShareEnabled drops windowAudio, so VLC/window
           // shares never got the system-audio offer. Stop still uses
           // setScreenShareEnabled(false) below.
-          const shareStart = await startScreenShareDirect(room.localParticipant, qualityMode);
+          const shareStart = await startScreenShareDirect(room.localParticipant, qualityMode, {
+            capturePlayback: playbackInput ? () => capturePlaybackAudio(playbackInput) : undefined,
+          });
           setIsScreenSharing(room.localParticipant.isScreenShareEnabled);
           const audioPublication = room.localParticipant.getTrackPublication(
             Track.Source.ScreenShareAudio,
           );
           setScreenAudioAvailable(!!audioPublication?.track);
           if (audioPublication?.track && shareStart.audioSettings) {
-            const captureSettings = {
+            const captureSettings: ShareAudioSettings = {
               ...shareStart.audioSettings,
+              source: playbackInput ? "playback input" : undefined,
               displaySurface: shareStart.displaySurface ?? undefined,
             };
             console.info("[AddaRoom] share audio settings", captureSettings);
@@ -1843,7 +1904,7 @@ export function RoomView({
             pushToast(
               "error",
               isFirefoxBrowser()
-                ? "Firefox shared video only. For movie sound, try Chrome, Edge or Brave with the audio checkbox enabled, or use the 🎬 Movie stream."
+                ? "Firefox shared video only. For PC sound, select a playback input in Devices before sharing, or use the 🎬 Movie stream."
                 : "The browser shared video only. Try Entire screen + “Also share system audio” if offered, or share a browser tab with “Share tab audio” enabled.",
               "screen-share-audio",
             );
@@ -1866,6 +1927,8 @@ export function RoomView({
             "error",
             err?.name === "NotAllowedError"
               ? "Screen sharing was cancelled or denied. Allow screen capture in the browser picker to share."
+              : playbackInput
+                ? "Could not start sharing with the selected screen audio input. Check the browser permissions and try again."
               : "Screen sharing failed to start. Your browser or device may not support it here.",
             "screen-share",
           );
@@ -2745,6 +2808,37 @@ export function RoomView({
               )}
             </label>
           </div>
+          {isScreenShareSupported() && (
+            <div className="mt-3 max-w-lg">
+              <label className="block text-[11px] font-semibold text-gray-400">
+                Screen audio input
+                <select
+                  value={shareAudioInputId}
+                  onChange={(event) => setShareAudioInputId(event.target.value)}
+                  disabled={isScreenSharing}
+                  className="mt-1 w-full rounded-lg border border-[#333] bg-[#151515] px-2.5 py-2 text-xs text-white outline-none focus:border-brand disabled:opacity-50"
+                >
+                  <option value="">Browser picker</option>
+                  {shareAudioInputId && !playbackInput && <option value={shareAudioInputId}>Playback input unavailable</option>}
+                  {playbackInputs.map((device) => (
+                    <option key={device.deviceId} value={device.deviceId}>{device.label}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="mt-1 text-[11px] text-gray-400">
+                To share PC audio through a playback input, route the media player to it and use a separate output for room voices.
+              </p>
+              {playbackInputs.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => void allowPlaybackInputSelection()}
+                  className="mt-1 text-xs font-semibold text-brand"
+                >
+                  List playback inputs
+                </button>
+              )}
+            </div>
+          )}
           <button
             onClick={() => setIsOverlaySettingsOpen(true)}
             className="mt-3 rounded-lg border border-[#333] bg-[#151515] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-brand/50"
