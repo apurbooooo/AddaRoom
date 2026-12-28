@@ -194,6 +194,10 @@ export interface OverlayChatConfig {
   position: "bottom-left" | "bottom-right" | "top-left" | "top-right";
   fadeOutSeconds: number; // 3 to 15
   hideOwnMessages: boolean;
+  // One-time migration marker: configs saved before the overlay moved to
+  // the right side (old default bottom-left) are moved once; after that
+  // the user's chosen position is respected as-is.
+  rightSideMigrated?: boolean;
 }
 
 // Watch Party — Media Queue & Playback Sync

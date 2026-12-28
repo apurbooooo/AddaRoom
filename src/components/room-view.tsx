@@ -92,9 +92,10 @@ const OVERLAY_CONFIG_KEY = "addaroom-overlay-config";
 const DEFAULT_OVERLAY_CONFIG: OverlayChatConfig = {
   enabled: true,
   opacity: 0.85,
-  position: "bottom-left",
+  position: "bottom-right",
   fadeOutSeconds: 8,
   hideOwnMessages: false,
+  rightSideMigrated: true,
 };
 
 function loadOverlayConfig(): OverlayChatConfig {
@@ -109,16 +110,23 @@ function loadOverlayConfig(): OverlayChatConfig {
         typeof parsed.opacity === "number"
           ? Math.min(1, Math.max(0.2, parsed.opacity))
           : DEFAULT_OVERLAY_CONFIG.opacity,
-      position: ["bottom-left", "bottom-right", "top-left", "top-right"].includes(
-        parsed.position as string,
-      )
-        ? (parsed.position as OverlayChatConfig["position"])
-        : DEFAULT_OVERLAY_CONFIG.position,
+      // One-time move to the right side: configs saved with the old
+      // bottom-left default (no migration marker) switch to bottom-right;
+      // enabled/opacity/fade choices are preserved.
+      position:
+        parsed.rightSideMigrated !== true && parsed.position === "bottom-left"
+          ? "bottom-right"
+          : ["bottom-left", "bottom-right", "top-left", "top-right"].includes(
+                parsed.position as string,
+              )
+            ? (parsed.position as OverlayChatConfig["position"])
+            : DEFAULT_OVERLAY_CONFIG.position,
       fadeOutSeconds:
         typeof parsed.fadeOutSeconds === "number"
           ? Math.min(15, Math.max(3, parsed.fadeOutSeconds))
           : DEFAULT_OVERLAY_CONFIG.fadeOutSeconds,
       hideOwnMessages: parsed.hideOwnMessages === true,
+      rightSideMigrated: true,
     };
   } catch {
     return DEFAULT_OVERLAY_CONFIG;

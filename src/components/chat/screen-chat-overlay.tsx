@@ -10,6 +10,9 @@ interface ScreenChatOverlayProps {
   config: OverlayChatConfig;
 }
 
+const MAX_VISIBLE = 5;
+const EXIT_FADE_MS = 700;
+
 export function ScreenChatOverlay({
   messages,
   currentParticipantId,
@@ -20,7 +23,7 @@ export function ScreenChatOverlay({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!config.enabled) return;
-    const timer = setInterval(() => setNow(Date.now()), 500);
+    const timer = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(timer);
   }, [config.enabled]);
 
@@ -33,14 +36,14 @@ export function ScreenChatOverlay({
       if (config.hideOwnMessages && m.senderId === currentParticipantId) return false;
       return now - m.timestamp < maxAgeMs;
     })
-    .slice(-6);
+    .slice(-MAX_VISIBLE);
 
   if (visibleMessages.length === 0) return null;
 
-  // Position alignment classes
-  // Bottom positions reserve extra space (pb-14) so stacked captions end
-  // above the participant name pill (bottom-2.5, ~28px tall) instead of
-  // covering it; top positions clear the tile header row.
+  const onRight = config.position.endsWith("right");
+  // Bottom positions reserve extra space (pb-14) so the stack ends above
+  // the participant name pill / stage chrome instead of covering it; top
+  // positions clear the tile header row.
   const positionClasses = {
     "bottom-left": "justify-end items-start pt-6 pb-14",
     "bottom-right": "justify-end items-end pt-6 pb-14",
@@ -50,24 +53,42 @@ export function ScreenChatOverlay({
 
   return (
     <div
-      className={`pointer-events-none absolute inset-0 z-30 flex flex-col ${positionClasses} overflow-hidden`} style={{ paddingLeft: "max(1.5rem, env(safe-area-inset-left, 0px))", paddingRight: "max(1.5rem, env(safe-area-inset-right, 0px))" }} aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 z-30 flex flex-col ${positionClasses} overflow-hidden`}
+      style={{
+        paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
+        paddingRight: "max(1rem, env(safe-area-inset-right, 0px))",
+      }}
+      aria-hidden="true"
     >
-      <div className="flex flex-col gap-2 max-w-sm w-full">
+      <div
+        className={`flex w-full max-w-[min(20rem,78vw)] flex-col gap-2 ${
+          onRight ? "items-end" : "items-start"
+        }`}
+      >
         {visibleMessages.map((msg) => {
           const isMe = msg.senderId === currentParticipantId;
+          const remainingMs = maxAgeMs - (now - msg.timestamp);
+          const exitFade =
+            remainingMs < EXIT_FADE_MS ? Math.max(0, remainingMs / EXIT_FADE_MS) : 1;
           return (
             <div
               key={msg.id}
-              className="flex items-start gap-2 animate-in slide-in-from-bottom-2 fade-in duration-200"
-              style={{ opacity: config.opacity }}
+              className={`flex max-w-full items-start gap-2 transition-opacity duration-300 ${
+                onRight
+                  ? "flex-row-reverse animate-in slide-in-from-right-5 fade-in duration-300"
+                  : "animate-in slide-in-from-left-2 fade-in duration-300"
+              }`}
+              style={{ opacity: config.opacity * exitFade }}
             >
               <AvatarPortrait
                 avatarId={msg.avatar || msg.senderId}
                 size={28}
-                className="border border-white/20 shadow-md"
+                className="shrink-0 border border-white/20 shadow-md"
               />
               <div
-                className={`flex flex-col px-3 py-1.5 rounded-2xl backdrop-blur-md shadow-lg border text-xs ${
+                className={`flex min-w-0 flex-col px-3 py-1.5 rounded-2xl backdrop-blur-md shadow-lg border text-xs ${
+                  onRight ? "rounded-tr-md" : "rounded-tl-md"
+                } ${
                   isMe
                     ? "bg-brand/15 border-brand/30 text-white"
                     : "bg-black/85 border-white/15 text-gray-100"
@@ -76,7 +97,7 @@ export function ScreenChatOverlay({
                 <span className="font-bold text-[10px] tracking-wide text-brand">
                   {msg.senderName}
                 </span>
-                <span className="text-xs break-words [overflow-wrap:anywhere] leading-relaxed select-none">
+                <span className="text-xs break-words [overflow-wrap:anywhere] leading-relaxed select-none line-clamp-4">
                   {msg.text}
                 </span>
               </div>
@@ -87,4 +108,3 @@ export function ScreenChatOverlay({
     </div>
   );
 }
-

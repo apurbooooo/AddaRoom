@@ -15,9 +15,17 @@ export function loadOverlayConfig(fallback: OverlayChatConfig): OverlayChatConfi
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : fallback.enabled,
       opacity: typeof parsed.opacity === "number" ? Math.min(1, Math.max(0.3, parsed.opacity)) : fallback.opacity,
-      position: ["top-left", "top-right", "bottom-left", "bottom-right"].includes(parsed.position ?? "") ? (parsed.position as OverlayChatConfig["position"]) : fallback.position,
+      // One-time move to the right side for configs saved with the old
+      // bottom-left default; other saved choices are preserved.
+      position:
+        parsed.rightSideMigrated !== true && parsed.position === "bottom-left"
+          ? "bottom-right"
+          : ["top-left", "top-right", "bottom-left", "bottom-right"].includes(parsed.position ?? "")
+            ? (parsed.position as OverlayChatConfig["position"])
+            : fallback.position,
       fadeOutSeconds: typeof parsed.fadeOutSeconds === "number" ? Math.min(15, Math.max(3, parsed.fadeOutSeconds)) : fallback.fadeOutSeconds,
       hideOwnMessages: typeof parsed.hideOwnMessages === "boolean" ? parsed.hideOwnMessages : fallback.hideOwnMessages,
+      rightSideMigrated: true,
     };
   } catch {
     return fallback;
