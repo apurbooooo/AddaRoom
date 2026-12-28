@@ -15,17 +15,19 @@ export function loadOverlayConfig(fallback: OverlayChatConfig): OverlayChatConfi
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : fallback.enabled,
       opacity: typeof parsed.opacity === "number" ? Math.min(1, Math.max(0.3, parsed.opacity)) : fallback.opacity,
-      // One-time move to the right side for configs saved with the old
-      // bottom-left default; other saved choices are preserved.
+      // One-time move to mid-right for configs saved before it became
+      // the position (bottom-right etc.); enabled/opacity/fade choices
+      // are preserved, and later position choices are respected.
       position:
-        parsed.rightSideMigrated !== true && parsed.position === "bottom-left"
-          ? "bottom-right"
-          : ["top-left", "top-right", "bottom-left", "bottom-right"].includes(parsed.position ?? "")
+        parsed.midRightMigrated !== true
+          ? "mid-right"
+          : ["mid-right", "top-left", "top-right", "bottom-left", "bottom-right"].includes(parsed.position ?? "")
             ? (parsed.position as OverlayChatConfig["position"])
             : fallback.position,
       fadeOutSeconds: typeof parsed.fadeOutSeconds === "number" ? Math.min(15, Math.max(3, parsed.fadeOutSeconds)) : fallback.fadeOutSeconds,
       hideOwnMessages: typeof parsed.hideOwnMessages === "boolean" ? parsed.hideOwnMessages : fallback.hideOwnMessages,
       rightSideMigrated: true,
+      midRightMigrated: true,
     };
   } catch {
     return fallback;
@@ -98,6 +100,7 @@ export function ScreenChatOverlaySettings({
           <div className="grid grid-cols-2 gap-2 text-xs">
             {(
               [
+                ["mid-right", "Mid Right"],
                 ["top-left", "Top Left"],
                 ["top-right", "Top Right"],
                 ["bottom-left", "Bottom Left"],

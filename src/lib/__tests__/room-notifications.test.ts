@@ -8,7 +8,7 @@ describe("room notification timing and stack", () => {
   });
 
   it("keeps the newest three notifications without resetting their timestamps", () => {
-    const notifications = [1, 2, 3, 4].map((id) => ({ id: String(id), kind: "chat" as const, senderName: "sender", avatar: "avatar", text: String(id), expiresAt: id * 1000 }));
+    const notifications = [1, 2, 3, 4].map((id) => ({ id: String(id), kind: "join" as const, senderName: "sender", avatar: "avatar", text: String(id), expiresAt: id * 1000 }));
     expect(capRoomNotifications(notifications).map((notification) => notification.id)).toEqual(["2", "3", "4"]);
     expect(capRoomNotifications(notifications)[0].expiresAt).toBe(2000);
   });

@@ -117,10 +117,11 @@ export function ScreenShareStage({
         loadOverlayConfig({
             enabled: true,
             opacity: 0.85,
-            position: "bottom-right",
+            position: "mid-right",
             fadeOutSeconds: 8,
             hideOwnMessages: false,
             rightSideMigrated: true,
+            midRightMigrated: true,
         }),
     );
     const fullscreenHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

@@ -92,10 +92,11 @@ const OVERLAY_CONFIG_KEY = "addaroom-overlay-config";
 const DEFAULT_OVERLAY_CONFIG: OverlayChatConfig = {
   enabled: true,
   opacity: 0.85,
-  position: "bottom-right",
+  position: "mid-right",
   fadeOutSeconds: 8,
   hideOwnMessages: false,
   rightSideMigrated: true,
+  midRightMigrated: true,
 };
 
 function loadOverlayConfig(): OverlayChatConfig {
@@ -110,13 +111,12 @@ function loadOverlayConfig(): OverlayChatConfig {
         typeof parsed.opacity === "number"
           ? Math.min(1, Math.max(0.2, parsed.opacity))
           : DEFAULT_OVERLAY_CONFIG.opacity,
-      // One-time move to the right side: configs saved with the old
-      // bottom-left default (no migration marker) switch to bottom-right;
-      // enabled/opacity/fade choices are preserved.
+      // One-time move to mid-right: configs saved before it became the
+      // position switch once; enabled/opacity/fade choices preserved.
       position:
-        parsed.rightSideMigrated !== true && parsed.position === "bottom-left"
-          ? "bottom-right"
-          : ["bottom-left", "bottom-right", "top-left", "top-right"].includes(
+        parsed.midRightMigrated !== true
+          ? "mid-right"
+          : ["mid-right", "bottom-left", "bottom-right", "top-left", "top-right"].includes(
                 parsed.position as string,
               )
             ? (parsed.position as OverlayChatConfig["position"])
@@ -127,6 +127,7 @@ function loadOverlayConfig(): OverlayChatConfig {
           : DEFAULT_OVERLAY_CONFIG.fadeOutSeconds,
       hideOwnMessages: parsed.hideOwnMessages === true,
       rightSideMigrated: true,
+      midRightMigrated: true,
     };
   } catch {
     return DEFAULT_OVERLAY_CONFIG;
@@ -874,20 +875,9 @@ export function RoomView({
       }
     }
     if (isChatVisible) return;
+    // No top chat-toast banner: the mid-right overlay is the single
+    // place messages float; only the unread badge counts them here.
     setUnreadCount((prev) => prev + newRemoteMessages.length);
-    setRoomNotifications((previous) =>
-      capRoomNotifications([
-        ...previous,
-        ...newRemoteMessages.map((message) => ({
-          id: `chat:${message.id}`,
-          kind: "chat" as const,
-          senderName: message.senderName,
-          avatar: message.avatar,
-          text: message.text,
-          expiresAt: getRoomNotificationExpiry(),
-        })),
-      ]),
-    );
   }, [messages, isChatVisible, session.participantId, isScreenSharing]);
 
   useEffect(() => {

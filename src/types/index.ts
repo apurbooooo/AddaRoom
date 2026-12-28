@@ -191,13 +191,14 @@ export type ConnectionQualityStatus = "excellent" | "good" | "moderate" | "poor"
 export interface OverlayChatConfig {
   enabled: boolean;
   opacity: number; // 0.2 to 1.0
-  position: "bottom-left" | "bottom-right" | "top-left" | "top-right";
+  position: "mid-right" | "bottom-left" | "bottom-right" | "top-left" | "top-right";
   fadeOutSeconds: number; // 3 to 15
   hideOwnMessages: boolean;
-  // One-time migration marker: configs saved before the overlay moved to
-  // the right side (old default bottom-left) are moved once; after that
-  // the user's chosen position is respected as-is.
+  // One-time migration markers: configs saved before the overlay moved
+  // to the right side, then to mid-right, are moved once each; after
+  // that the user's chosen position is respected as-is.
   rightSideMigrated?: boolean;
+  midRightMigrated?: boolean;
 }
 
 // Watch Party — Media Queue & Playback Sync

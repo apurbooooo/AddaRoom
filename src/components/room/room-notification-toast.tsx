@@ -5,7 +5,7 @@ import { AvatarPortrait } from "@/components/avatar/avatar-portrait";
 
 export type RoomNotification = {
   id: string;
-  kind: "chat" | "join" | "leave";
+  kind: "join" | "leave";
   senderName: string;
   avatar: string;
   text: string;
@@ -40,7 +40,7 @@ export function RoomNotificationToast({ notifications, onDismiss, onOpenChat }: 
               type="button"
               onClick={() => onOpenChat(notification.id)}
               className="min-w-0 flex-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0d0b]"
-              aria-label={notification.kind === "chat" ? `Open chat message from ${notification.senderName}` : notification.text}
+              aria-label={notification.text}
             >
               <p className="break-words text-sm leading-5 text-white">
                 <strong className="font-bold text-brand">{notification.senderName}:</strong>

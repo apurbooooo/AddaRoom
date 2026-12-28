@@ -45,6 +45,10 @@ export function ScreenChatOverlay({
   // the participant name pill / stage chrome instead of covering it; top
   // positions clear the tile header row.
   const positionClasses = {
+    // Vertically centered on the right edge (the default): messages
+    // stack around the middle of the stage, clear of the header row
+    // above and the name pill / toolbar below.
+    "mid-right": "justify-center items-end py-16",
     "bottom-left": "justify-end items-start pt-6 pb-14",
     "bottom-right": "justify-end items-end pt-6 pb-14",
     "top-left": "justify-start items-start pt-16 pb-6",
